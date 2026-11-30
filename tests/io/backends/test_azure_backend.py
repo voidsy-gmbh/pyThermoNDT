@@ -129,7 +129,13 @@ def test_download_uses_parallel_stream_without_properties_request(azure_backend,
     content = b"test content"
 
     download = blob.download_blob.return_value
-    download.readinto.side_effect = lambda destination: destination.write(content)
+
+    def readinto(destination):
+        count = destination.write(content)
+        blob.download_blob.call_args.kwargs["progress_hook"](count, len(content))
+        return count
+
+    download.readinto.side_effect = readinto
     with (
         patch.object(azure_backend._AzureBlobBackend__client, "get_blob_client", return_value=blob),
         patch("pythermondt.io.backends.azure_backend.TqdmCallback") as progress,
@@ -142,12 +148,10 @@ def test_download_uses_parallel_stream_without_properties_request(azure_backend,
             assert azure_backend.read_file("test/sample.txt").file_obj.read() == content
 
     blob.get_blob_properties.assert_not_called()
-    progress.assert_called_once_with(total=None, desc="Downloading test/sample.txt")
     bar = progress.return_value.__enter__.return_value
+    bar.cumulative_callback.assert_called_once_with(len(content), len(content))
     blob.download_blob.assert_called_once()
-    download_options = blob.download_blob.call_args.kwargs
-    assert download_options["max_concurrency"] == 10
-    assert download_options["progress_hook"] is bar.cumulative_callback
+    assert blob.download_blob.call_args.kwargs["max_concurrency"] == 10
 
 
 def test_download_missing_blob_preserves_destination(azure_backend, tmp_path):

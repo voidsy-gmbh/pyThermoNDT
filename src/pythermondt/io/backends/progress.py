@@ -43,20 +43,20 @@ class TqdmCallback(tqdm):
         self._small_transfer_delay = delay
         self._progress_lock = Lock()
 
-    def set_total(self, total: int) -> None:
-        """Start progress tracking once the total size is known."""
-        if not self.disable:
-            self.delay = get_tqdm_delay(total, self._small_transfer_delay)
-        # Reset also updates the progress bar range in notebooks.
-        self.reset(total=total)
-
     def callback(self, bytes_amount: int) -> None:
         """Advance by the number of bytes transferred since the last callback."""
         self.update(bytes_amount)
 
-    def cumulative_callback(self, current_bytes: int, _total_bytes: int | None) -> None:
-        """Update from a cumulative byte count, ignoring stale reports from parallel workers."""
+    def cumulative_callback(self, current_bytes: int, total_bytes: int | None) -> None:
+        """Learn the total from the callback and ignore stale byte counts."""
         with self._progress_lock:
+            if self.total is None and total_bytes is not None:
+                # Reset also updates the progress bar range in notebooks.
+                current_bytes = max(current_bytes, self.n)
+                if not self.disable:
+                    self.delay = get_tqdm_delay(total_bytes, self._small_transfer_delay)
+                self.reset(total=total_bytes)
+
             new_bytes = current_bytes - self.n
             if new_bytes > 0:
                 self.update(new_bytes)

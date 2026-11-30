@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from azure.core.exceptions import AzureError
+from azure.core.exceptions import AzureError, ResourceNotFoundError
 
 from pythermondt.io import AzureBlobBackend, AzureBlobClientOptions, FileInfo, IOPathWrapper
 
@@ -124,12 +124,11 @@ def test_prefix_property(azure_backend):
 
 @pytest.mark.parametrize("to_disk", [False, True])
 def test_download_uses_parallel_stream_without_properties_request(azure_backend, tmp_path, to_disk):
-    """Both download paths use parallel ranges and the size from the download response."""
+    """Both download paths use the SDK's parallel transfer and progress hook."""
     blob = MagicMock()
     content = b"test content"
 
     download = blob.download_blob.return_value
-    download.size = len(content)
     download.readinto.side_effect = lambda destination: destination.write(content)
     with (
         patch.object(azure_backend._AzureBlobBackend__client, "get_blob_client", return_value=blob),
@@ -145,11 +144,21 @@ def test_download_uses_parallel_stream_without_properties_request(azure_backend,
     blob.get_blob_properties.assert_not_called()
     progress.assert_called_once_with(total=None, desc="Downloading test/sample.txt")
     bar = progress.return_value.__enter__.return_value
-    bar.set_total.assert_called_once_with(len(content))
     blob.download_blob.assert_called_once()
     download_options = blob.download_blob.call_args.kwargs
     assert download_options["max_concurrency"] == 10
     assert download_options["progress_hook"] is bar.cumulative_callback
+
+
+def test_download_missing_blob_preserves_destination(azure_backend, tmp_path):
+    """A failed initial request does not truncate an existing file."""
+    destination = tmp_path / "download.txt"
+    destination.write_bytes(b"existing content")
+
+    with pytest.raises(ResourceNotFoundError):
+        azure_backend.download_file("test/missing.txt", str(destination))
+
+    assert destination.read_bytes() == b"existing content"
 
 
 def test_write_file_azure_error(azure_backend):

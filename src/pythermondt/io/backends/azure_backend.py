@@ -1,6 +1,5 @@
 import logging
 from collections.abc import Generator
-from contextlib import contextmanager
 from io import BytesIO
 from typing import TYPE_CHECKING, cast
 
@@ -104,7 +103,8 @@ class AzureBlobBackend(BaseBackend):
 
         try:
             data = BytesIO()
-            with self._download_stream(container, blob_name) as download:
+            with TqdmCallback(total=None, desc=f"Downloading {blob_name}") as progress:
+                download = self._start_download(container, blob_name, progress)
                 download.readinto(data)
 
             data.seek(0)
@@ -257,21 +257,19 @@ class AzureBlobBackend(BaseBackend):
         """
         container, blob_name = self._parse_input(source_path)
 
-        with self._download_stream(container, blob_name) as download, open(destination_path, "wb") as local_file:
-            download.readinto(local_file)
-
-    @contextmanager
-    def _download_stream(self, container: str, blob_name: str) -> Generator[StorageStreamDownloader]:
-        """Keep the progress bar open while the caller reads the blob."""
-        blob_client = self.__client.get_blob_client(container=container, blob=blob_name)
         with TqdmCallback(total=None, desc=f"Downloading {blob_name}") as progress:
-            download = blob_client.download_blob(
-                max_concurrency=_DOWNLOAD_CONCURRENCY,
-                progress_hook=progress.cumulative_callback,
-            )
-            # The first download response already contains the blob size.
-            progress.set_total(download.size)
-            yield download
+            # Keep the destination intact if the initial request fails.
+            download = self._start_download(container, blob_name, progress)
+            with open(destination_path, "wb") as local_file:
+                download.readinto(local_file)
+
+    def _start_download(self, container: str, blob_name: str, progress: TqdmCallback) -> StorageStreamDownloader:
+        """Start the SDK download with parallel requests and cumulative progress."""
+        blob_client = self.__client.get_blob_client(container=container, blob=blob_name)
+        return blob_client.download_blob(
+            max_concurrency=_DOWNLOAD_CONCURRENCY,
+            progress_hook=progress.cumulative_callback,
+        )
 
     def _parse_input(self, file_path: str) -> tuple[str, str]:
         """Convert Azure URI to (container, blob_name) tuple.

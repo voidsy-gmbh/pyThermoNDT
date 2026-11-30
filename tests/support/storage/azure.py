@@ -76,10 +76,18 @@ def mocked_azure_blob_storage() -> Iterator[MockAzureBlob]:
     def make_blob_client(container: str, blob: str):
         mock_blob = MagicMock()
 
-        def download_blob():
+        def download_blob(*, max_concurrency=1, progress_hook=None):
             data = mock_storage.download_blob(container, blob)
             mock_stream = MagicMock()
-            mock_stream.chunks = lambda: iter([data])
+            mock_stream.size = len(data)
+
+            def readinto(stream):
+                count = stream.write(data)
+                if progress_hook is not None:
+                    progress_hook(count, len(data))
+                return count
+
+            mock_stream.readinto = readinto
             return mock_stream
 
         def upload_blob(data, overwrite=True):

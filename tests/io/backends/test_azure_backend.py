@@ -122,6 +122,36 @@ def test_prefix_property(azure_backend):
     assert azure_backend.prefix == "test/"
 
 
+@pytest.mark.parametrize("to_disk", [False, True])
+def test_download_uses_parallel_stream_without_properties_request(azure_backend, tmp_path, to_disk):
+    """Both download paths use parallel ranges and the size from the download response."""
+    blob = MagicMock()
+    content = b"test content"
+
+    download = blob.download_blob.return_value
+    download.size = len(content)
+    download.readinto.side_effect = lambda destination: destination.write(content)
+    with (
+        patch.object(azure_backend._AzureBlobBackend__client, "get_blob_client", return_value=blob),
+        patch("pythermondt.io.backends.azure_backend.TqdmCallback") as progress,
+    ):
+        if to_disk:
+            destination = tmp_path / "download.txt"
+            azure_backend.download_file("test/sample.txt", str(destination))
+            assert destination.read_bytes() == content
+        else:
+            assert azure_backend.read_file("test/sample.txt").file_obj.read() == content
+
+    blob.get_blob_properties.assert_not_called()
+    progress.assert_called_once_with(total=None, desc="Downloading test/sample.txt")
+    bar = progress.return_value.__enter__.return_value
+    bar.set_total.assert_called_once_with(len(content))
+    blob.download_blob.assert_called_once()
+    download_options = blob.download_blob.call_args.kwargs
+    assert download_options["max_concurrency"] == 10
+    assert download_options["progress_hook"] is bar.cumulative_callback
+
+
 def test_write_file_azure_error(azure_backend):
     """Test that AzureError during upload is wrapped in RuntimeError."""
     data = IOPathWrapper(b"test content")

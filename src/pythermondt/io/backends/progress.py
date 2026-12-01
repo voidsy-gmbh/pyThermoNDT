@@ -73,10 +73,10 @@ class TqdmCallback:
     def _create_bar(self, total: int | None) -> tqdm:
         """Pass the size and delay to the notebook widget at construction."""
         defaults = get_tqdm_default_kwargs(total, self.__small_transfer_delay)
-        bar = tqdm(**(defaults | self.__bar_kwargs))
-        if self.__started_at is not None and not bar.disable:
+        progress_bar = tqdm(**(defaults | self.__bar_kwargs))
+        if self.__started_at is not None and not progress_bar.disable:
             # Include time spent before the first callback in the delay and transfer rate.
             elapsed = monotonic() - self.__started_at
-            bar.start_t -= elapsed
-            bar.last_print_t -= elapsed
-        return bar
+            progress_bar.start_t -= elapsed
+            progress_bar.last_print_t -= elapsed
+        return progress_bar

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, cast
 from azure.core.credentials import TokenCredential
 from azure.core.exceptions import AzureError, ResourceNotFoundError
 from azure.identity import DefaultAzureCredential
-from azure.storage.blob import BlobProperties, BlobServiceClient
+from azure.storage.blob import BlobProperties, BlobServiceClient, StorageStreamDownloader
 from tqdm.auto import tqdm
 
 from ..utils import IOPathWrapper
@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from typing import IO
 
 logger = logging.getLogger(__name__)
+
+_DOWNLOAD_CONCURRENCY = 10
 
 
 class AzureBlobBackend(BaseBackend):
@@ -100,18 +102,10 @@ class AzureBlobBackend(BaseBackend):
         container, blob_name = self._parse_input(file_path)
 
         try:
-            blob_client = self.__client.get_blob_client(container=container, blob=blob_name)
-
-            # Get blob properties for progress bar
-            properties = blob_client.get_blob_properties()
-            file_size = properties.size
-
             data = BytesIO()
-            with TqdmCallback(total=file_size, desc=f"Downloading {blob_name}") as pbar:
-                stream = blob_client.download_blob()
-                for chunk in stream.chunks():
-                    data.write(chunk)
-                    pbar.callback(len(chunk))
+            with TqdmCallback(total=None, desc=f"Downloading {blob_name}") as progress:
+                download = self._start_download(container, blob_name, progress)
+                download.readinto(data)
 
             data.seek(0)
             return IOPathWrapper(data)
@@ -263,18 +257,19 @@ class AzureBlobBackend(BaseBackend):
         """
         container, blob_name = self._parse_input(source_path)
 
+        with TqdmCallback(total=None, desc=f"Downloading {blob_name}") as progress:
+            # Keep the destination intact if the initial request fails.
+            download = self._start_download(container, blob_name, progress)
+            with open(destination_path, "wb") as local_file:
+                download.readinto(local_file)
+
+    def _start_download(self, container: str, blob_name: str, progress: TqdmCallback) -> StorageStreamDownloader:
+        """Start the SDK download with parallel requests and cumulative progress."""
         blob_client = self.__client.get_blob_client(container=container, blob=blob_name)
-
-        # Get file size for progress
-        properties = blob_client.get_blob_properties()
-        file_size = properties.size
-
-        with open(destination_path, "wb") as local_file:
-            with TqdmCallback(total=file_size, desc=f"Downloading {blob_name}") as progress:
-                stream = blob_client.download_blob()
-                for chunk in stream.chunks():
-                    local_file.write(chunk)
-                    progress.callback(len(chunk))
+        return blob_client.download_blob(
+            max_concurrency=_DOWNLOAD_CONCURRENCY,
+            progress_hook=progress.cumulative_callback,
+        )
 
     def _parse_input(self, file_path: str) -> tuple[str, str]:
         """Convert Azure URI to (container, blob_name) tuple.

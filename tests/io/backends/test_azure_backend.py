@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from azure.core.exceptions import AzureError
+from azure.core.exceptions import AzureError, ResourceNotFoundError
 
 from pythermondt.io import AzureBlobBackend, AzureBlobClientOptions, FileInfo, IOPathWrapper
 
@@ -120,6 +120,49 @@ def test_container_name_property(azure_backend):
 def test_prefix_property(azure_backend):
     """Test prefix property returns the configured prefix exactly as provided."""
     assert azure_backend.prefix == "test/"
+
+
+@pytest.mark.parametrize("to_disk", [False, True])
+def test_download_uses_parallel_stream_without_properties_request(azure_backend, tmp_path, to_disk):
+    """Both download paths use the SDK's parallel transfer and progress hook."""
+    blob = MagicMock()
+    content = b"test content"
+
+    download = blob.download_blob.return_value
+
+    def readinto(destination):
+        count = destination.write(content)
+        blob.download_blob.call_args.kwargs["progress_hook"](count, len(content))
+        return count
+
+    download.readinto.side_effect = readinto
+    with (
+        patch.object(azure_backend._AzureBlobBackend__client, "get_blob_client", return_value=blob),
+        patch("pythermondt.io.backends.azure_backend.TqdmCallback") as progress,
+    ):
+        if to_disk:
+            destination = tmp_path / "download.txt"
+            azure_backend.download_file("test/sample.txt", str(destination))
+            assert destination.read_bytes() == content
+        else:
+            assert azure_backend.read_file("test/sample.txt").file_obj.read() == content
+
+    blob.get_blob_properties.assert_not_called()
+    bar = progress.return_value.__enter__.return_value
+    bar.cumulative_callback.assert_called_once_with(len(content), len(content))
+    blob.download_blob.assert_called_once()
+    assert blob.download_blob.call_args.kwargs["max_concurrency"] == 10
+
+
+def test_download_missing_blob_preserves_destination(azure_backend, tmp_path):
+    """A failed initial request does not truncate an existing file."""
+    destination = tmp_path / "download.txt"
+    destination.write_bytes(b"existing content")
+
+    with pytest.raises(ResourceNotFoundError):
+        azure_backend.download_file("test/missing.txt", str(destination))
+
+    assert destination.read_bytes() == b"existing content"
 
 
 def test_write_file_azure_error(azure_backend):

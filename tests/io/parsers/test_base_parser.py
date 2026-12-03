@@ -3,14 +3,21 @@ import io
 import pytest
 
 from pythermondt.data import DataContainer
-from pythermondt.io.parsers import BaseParser
+from pythermondt.io.parsers import BaseParser, get_builtin_parsers
+
+
+@pytest.mark.parametrize("parser_cls", get_builtin_parsers(), ids=lambda cls: cls.__name__)
+def test_concrete_parser_is_static(parser_cls: type[BaseParser]):
+    """Built-in parsers reject instantiation."""
+    with pytest.raises(TypeError, match="should not be instantiated"):
+        parser_cls()
 
 
 def test_init_subclass_validation():
     """Test that subclasses must define supported_extensions."""
-    # Test missing supported_extensions
+    # A subclass named ParserBase must also declare supported extensions.
     with pytest.raises(TypeError, match="must define a classvariable called 'supported_extensions'"):
-        type("InvalidParser", (BaseParser,), {})
+        type("ParserBase", (BaseParser,), {})
 
     # Test empty supported_extensions
     with pytest.raises(TypeError, match="must define a classvariable called 'supported_extensions'"):

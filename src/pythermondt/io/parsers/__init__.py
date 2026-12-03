@@ -32,9 +32,7 @@ def _get_registry() -> tuple[type[BaseParser], ...]:
     The result is cached so subsequent calls return the same registry instance. A tuple of parser classes is returned,
     ensuring immutability and thread safety, exactly as the previous module level CONSTANT list did.
     """
-    builtins = (HDF5Parser, SimulationParser, EdevisParser)
-    plugins = _load_parser_plugins()
-    return builtins + plugins
+    return get_builtin_parsers() + _load_parser_plugins()
 
 
 def find_parser_for_extension(extension: str) -> type[BaseParser] | None:
@@ -66,6 +64,11 @@ def get_all_supported_extensions() -> set[str]:
     return {ext for parser_cls in _get_registry() for ext in parser_cls.supported_extensions}
 
 
+def get_builtin_parsers() -> tuple[type[BaseParser], ...]:
+    """Return the built-in parser classes without discovering plugins."""
+    return HDF5Parser, SimulationParser, EdevisParser
+
+
 def get_all_parsers() -> tuple[type[BaseParser], ...]:
     """Get all registered parsers.
 
@@ -83,4 +86,5 @@ __all__ = [
     "find_parser_for_extension",
     "get_all_parsers",
     "get_all_supported_extensions",
+    "get_builtin_parsers",
 ]

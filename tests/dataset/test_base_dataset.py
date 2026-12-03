@@ -1,17 +1,22 @@
 """Tests for PyThermoNDTDataset behavior exercised through ThermoDataset and IndexedThermoDataset."""
 
 import gc
+import pickle
 import sys
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from pythermondt import LocalReader, ThermoDataset
+from pythermondt import DataContainer, LocalReader, ThermoDataset
 from pythermondt.dataset import container_collate
 from pythermondt.dataset.base_dataset import CacheMode
 from pythermondt.transforms import ApplyLUT
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # Start methods that pickle the dataset into workers (the #465 path).
 _MP_CONTEXTS_BY_PLATFORM = {
@@ -112,6 +117,29 @@ def test_build_cache_dataloader_multiprocess(
     finally:
         # Drain workers before releasing the cache manager.
         del loader
+        dataset.release_cache()
+
+
+def test_pickled_dataset_fills_shared_lazy_cache(tmp_path: "Path"):
+    """A worker can fill the parent's cache without taking ownership of it."""
+    data = torch.tensor([[[20.0, 24.0]]])
+    container = DataContainer()
+    container.add_group("/", "Data")
+    container.add_dataset("/Data", "Tdata", data)
+    source = tmp_path / "sample.hdf5"
+    container.save_to_hdf5(str(source))
+    dataset = ThermoDataset(LocalReader(pattern=str(source)))
+    dataset.build_cache(mode="lazy")
+
+    try:
+        worker: ThermoDataset = pickle.loads(pickle.dumps(dataset))
+        torch.testing.assert_close(worker[0].get_dataset("/Data/Tdata"), data)
+        worker.release_cache(gc_collect=False)
+
+        # Without the source, only the sample cached by the worker is available.
+        source.unlink()
+        torch.testing.assert_close(dataset[0].get_dataset("/Data/Tdata"), data)
+    finally:
         dataset.release_cache()
 
 

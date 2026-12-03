@@ -1,4 +1,5 @@
 import pickle
+from collections import UserDict
 from collections.abc import Callable, Iterator
 from typing import Any
 from unittest.mock import Mock
@@ -200,6 +201,17 @@ def test_mixed_numpy_attribute_types(
     assert left != right
 
 
+def test_container_diff_propagates_equality_error_for_unsupported_mapping(
+    container_pair: tuple[DataContainer, DataContainer],
+):
+    """Surface ambiguous equality from mappings other than dict."""
+    for container in container_pair:
+        container.add_attribute("/MetaData", "calibration", {"parameters": UserDict(gain=np.array([1, 2]))})
+
+    with pytest.raises(ValueError, match=r"truth value of an array.*ambiguous"):
+        list(container_diff(*container_pair))
+
+
 @pytest.mark.parametrize("ignore_attribute_nan_inequality", [False, True])
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128, object])
 def test_numpy_array_attribute_nans(
@@ -296,6 +308,7 @@ def test_report_details_and_silent_output(container_pair: tuple[DataContainer, D
     report = "\n".join(differences)
     assert "/MetaData['config']['values'][1]: 2 vs 3" in report
     assert "Attribute missing in container1 at /MetaData['config']['values'][2]: 4" in report
+    assert "Attribute missing in container2 at /MetaData['config']['values'][2]: 4" in list(container_diff(right, left))
     assert "Attribute missing in container2 at /MetaData['config']['removed']: 'cold'" in report
     assert "Attribute missing in container1 at /MetaData['config']['added']: 'hot'" in report
     assert "/MetaData['config']['unit'].name: 'kelvin' vs 'celsius'" in report

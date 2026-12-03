@@ -1,3 +1,5 @@
+"""Matplotlib-based tools for interactive analysis of thermographic data."""
+
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 

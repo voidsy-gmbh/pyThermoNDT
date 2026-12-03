@@ -4,21 +4,24 @@ import json
 import mimetypes
 import threading
 import webbrowser
+from contextlib import suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlparse
 
-from .adapter import DataContainerAdapter
 from .contracts import (
     API_PREFIX,
     ARRAY_ORDER,
+    BINARY_BYTE_ORDER,
     BINARY_CONTENT_TYPE,
     DEFAULT_MATRIX_COLS,
     DEFAULT_MATRIX_ROWS,
     DEFAULT_VECTOR_COUNT,
+    HEADER_BYTE_ORDER,
     HEADER_COUNT,
+    HEADER_DOMAIN_VALUE,
     HEADER_DTYPE,
     HEADER_FRAME_AXIS,
     HEADER_FRAME_INDEX,
@@ -27,6 +30,9 @@ from .contracts import (
     HEADER_SHAPE,
     JsonObject,
 )
+
+if TYPE_CHECKING:
+    from .adapter import DataContainerAdapter
 
 
 class ViewerServer:
@@ -113,111 +119,95 @@ class ViewerServer:
                 return
             thread.join(timeout=poll_interval)
 
-    def _build_handler(self) -> type[BaseHTTPRequestHandler]:
+    def _build_handler(self) -> type[BaseHTTPRequestHandler]:  # pylint: disable=too-many-statements
         adapter = self._adapter
         static_dir = files("pythermondt.visualization").joinpath("static")
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:  # noqa: N802
+            def do_GET(self) -> None:  # pylint: disable=invalid-name
                 parsed_url = urlparse(self.path)
                 route = parsed_url.path
                 query = parse_qs(parsed_url.query)
 
-                try:
-                    if route in ("/", "/index.html"):
-                        self._send_static_path(static_dir.joinpath("index.html"))
-                        return
+                # The browser can close the connection while scrubbing frames.
+                with suppress(BrokenPipeError, ConnectionResetError):
+                    try:
+                        if route.startswith(f"{API_PREFIX}/"):
+                            self._serve_api(route.removeprefix(API_PREFIX), query)
+                        else:
+                            self._serve_asset(route)
+                    except FileNotFoundError:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Route '{route}' not found."})
+                    except KeyError as error:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": self._exception_message(error)})
+                    except (TypeError, ValueError) as error:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+                    except (BrokenPipeError, ConnectionResetError):
+                        raise
+                    except Exception as error:  # pylint: disable=broad-except
+                        self._send_json(
+                            HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Unexpected server error: {error}"}
+                        )
 
-                    if route == "/app.js":
-                        self._send_static_path(static_dir.joinpath("app.js"))
-                        return
+            def _serve_asset(self, route: str) -> None:
+                if route in ("/", "/index.html"):
+                    self._send_static_path(static_dir.joinpath("index.html"))
+                elif route in (
+                    "/app.js",
+                    "/api.js",
+                    "/styles.css",
+                    "/vendor/plotly-3.4.0.min.js",
+                    "/vendor/README.txt",
+                ):
+                    self._send_static_path(static_dir.joinpath(route[1:]))
+                else:
+                    raise FileNotFoundError(route)
 
-                    if route == "/styles.css":
-                        self._send_static_path(static_dir.joinpath("styles.css"))
-                        return
-
-                    if route.startswith("/vendor/"):
-                        rel_path = route.removeprefix("/vendor/")
-                        if not rel_path or ".." in rel_path:
-                            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Route '{route}' not found."})
-                            return
-                        static_path = static_dir.joinpath("vendor").joinpath(*rel_path.split("/"))
-                        self._send_static_path(static_path)
-                        return
-
-                    if route == f"{API_PREFIX}/health":
+            def _serve_api(self, route: str, query: dict[str, list[str]]) -> None:
+                path = self._get_query_value(query, "path", "/")
+                match route:
+                    case "/health":
                         self._send_json(HTTPStatus.OK, {"status": "ok"})
-                        return
-
-                    if route == f"{API_PREFIX}/tree":
-                        path = self._get_query_value(query, "path", "/")
+                    case "/tree":
                         self._send_json(HTTPStatus.OK, adapter.list_children(path))
-                        return
-
-                    if route == f"{API_PREFIX}/node":
-                        path = self._get_query_value(query, "path", "/")
+                    case "/node":
                         self._send_json(HTTPStatus.OK, adapter.get_node_details(path))
-                        return
-
-                    if route == f"{API_PREFIX}/plot/meta":
-                        path = self._get_query_value(query, "path", "/")
+                    case "/plot/meta":
                         self._send_json(HTTPStatus.OK, adapter.get_plot_meta(path))
-                        return
-
-                    if route == f"{API_PREFIX}/plot/vector.bin":
-                        path = self._get_query_value(query, "path", "/")
-                        start = self._get_query_int(query, "start", 0)
-                        count = self._get_query_int(query, "count", DEFAULT_VECTOR_COUNT)
-                        stride = self._get_query_int(query, "stride", 1)
-                        payload, metadata = adapter.get_vector_binary(path, start=start, count=count, stride=stride)
-                        self._send_binary(HTTPStatus.OK, payload, metadata)
-                        return
-
-                    if route == f"{API_PREFIX}/plot/frame.bin":
-                        path = self._get_query_value(query, "path", "/")
-                        frame_axis = self._get_optional_query_int(query, "frame_axis")
-                        frame_index = self._get_optional_query_int(query, "frame_index")
-                        payload, metadata = adapter.get_frame_binary(
-                            path, frame_axis=frame_axis, frame_index=frame_index
-                        )
-                        self._send_binary(HTTPStatus.OK, payload, metadata)
-                        return
-
-                    if route == f"{API_PREFIX}/plot/matrix":
-                        path = self._get_query_value(query, "path", "/")
-                        frame_axis = self._get_optional_query_int(query, "frame_axis")
-                        frame_index = self._get_optional_query_int(query, "frame_index")
-                        row_start = self._get_query_int(query, "row_start", 0)
-                        row_count = self._get_query_int(query, "row_count", DEFAULT_MATRIX_ROWS)
-                        col_start = self._get_query_int(query, "col_start", 0)
-                        col_count = self._get_query_int(query, "col_count", DEFAULT_MATRIX_COLS)
-                        matrix_payload = adapter.get_matrix_data(
+                    case "/plot/vector.bin":
+                        payload, metadata = adapter.get_vector_binary(
                             path,
-                            frame_axis=frame_axis,
-                            frame_index=frame_index,
-                            row_start=row_start,
-                            row_count=row_count,
-                            col_start=col_start,
-                            col_count=col_count,
+                            start=self._get_query_int(query, "start", 0),
+                            count=self._get_query_int(query, "count", DEFAULT_VECTOR_COUNT),
+                            stride=self._get_query_int(query, "stride", 1),
                         )
-                        self._send_json(HTTPStatus.OK, matrix_payload)
-                        return
-
-                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Route '{route}' not found."})
-
-                except FileNotFoundError:
-                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Route '{route}' not found."})
-                except KeyError as error:
-                    self._send_json(HTTPStatus.NOT_FOUND, {"error": self._exception_message(error)})
-                except (TypeError, ValueError) as error:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-                except Exception as error:  # pylint: disable=broad-except
-                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Unexpected server error: {error}"})
+                        self._send_binary(HTTPStatus.OK, payload, metadata)
+                    case "/plot/frame.bin":
+                        payload, metadata = adapter.get_frame_binary(
+                            path,
+                            frame_axis=self._get_optional_query_int(query, "frame_axis"),
+                            frame_index=self._get_optional_query_int(query, "frame_index"),
+                        )
+                        self._send_binary(HTTPStatus.OK, payload, metadata)
+                    case "/plot/matrix":
+                        matrix = adapter.get_matrix_data(
+                            path,
+                            frame_axis=self._get_optional_query_int(query, "frame_axis"),
+                            frame_index=self._get_optional_query_int(query, "frame_index"),
+                            row_start=self._get_query_int(query, "row_start", 0),
+                            row_count=self._get_query_int(query, "row_count", DEFAULT_MATRIX_ROWS),
+                            col_start=self._get_query_int(query, "col_start", 0),
+                            col_count=self._get_query_int(query, "col_count", DEFAULT_MATRIX_COLS),
+                        )
+                        self._send_json(HTTPStatus.OK, matrix)
+                    case _:
+                        raise FileNotFoundError(route)
 
             def _send_json(self, status: HTTPStatus, payload: JsonObject) -> None:
-                body = json.dumps(payload).encode("utf-8")
+                body = json.dumps(payload, allow_nan=False).encode("utf-8")
                 self.send_response(int(status))
                 self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -247,17 +237,21 @@ class ViewerServer:
             def _send_binary(self, status: HTTPStatus, payload: bytes, metadata: JsonObject) -> None:
                 self.send_response(int(status))
                 self.send_header("Content-Type", BINARY_CONTENT_TYPE)
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(payload)))
                 self.send_header(HEADER_DTYPE, str(metadata["dtype"]))
                 self.send_header(HEADER_SHAPE, self._serialize_shape(metadata["shape"]))
                 self.send_header(HEADER_NDIM, str(metadata["ndim"]))
                 self.send_header(HEADER_COUNT, str(metadata["count"]))
                 self.send_header(HEADER_ORDER, ARRAY_ORDER)
+                self.send_header(HEADER_BYTE_ORDER, BINARY_BYTE_ORDER)
 
                 if "frame_axis" in metadata:
                     self.send_header(HEADER_FRAME_AXIS, str(metadata["frame_axis"]))
                 if "frame_index" in metadata:
                     self.send_header(HEADER_FRAME_INDEX, str(metadata["frame_index"]))
+                if metadata.get("domain_value") is not None:
+                    self.send_header(HEADER_DOMAIN_VALUE, str(metadata["domain_value"]))
 
                 self.end_headers()
                 self.wfile.write(payload)

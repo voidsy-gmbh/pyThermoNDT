@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import ItemsView
+from math import isfinite
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
@@ -21,7 +21,12 @@ from .contracts import (
     JsonValue,
 )
 
+THERMAL_DATA_PATH = "/Data/Tdata"
+DOMAIN_VALUES_PATH = "/MetaData/DomainValues"
+
 if TYPE_CHECKING:
+    from collections.abc import ItemsView
+
     from ..data import DataContainer
 
 
@@ -117,6 +122,10 @@ class DataContainerAdapter:
         if ndim > 3:
             payload["reason"] = "Only line mode is available for datasets with more than 3 dimensions."
 
+        if self._thermal_domain(normalized_path, node.data) is not None:
+            unit = self._container.get_unit(DOMAIN_VALUES_PATH)
+            payload["frame_domain"] = {"axis": 2, "quantity": unit.quantity, "symbol": unit.symbol}
+
         return payload
 
     def get_vector_binary(
@@ -149,7 +158,7 @@ class DataContainerAdapter:
         prepared = self._prepare_float32_tensor(vector)
 
         self._validate_binary_size(int(prepared.numel()))
-        payload = prepared.numpy().tobytes(order="C")
+        payload = prepared.numpy().astype("<f4", copy=False).tobytes(order="C")
         metadata: JsonObject = {
             "dtype": BINARY_DTYPE,
             "shape": [int(prepared.numel())],
@@ -173,11 +182,11 @@ class DataContainerAdapter:
             frame_index=frame_index,
         )
 
+        self._validate_binary_size(frame.numel())
         prepared = self._prepare_float32_tensor(frame)
-        self._validate_binary_size(int(prepared.numel()))
 
         rows, cols = [int(dim) for dim in prepared.shape]
-        payload = prepared.numpy().tobytes(order="C")
+        payload = prepared.numpy().astype("<f4", copy=False).tobytes(order="C")
         metadata: JsonObject = {
             "dtype": BINARY_DTYPE,
             "shape": [rows, cols],
@@ -186,9 +195,10 @@ class DataContainerAdapter:
             "frame_axis": selected_axis,
             "frame_index": selected_index,
         }
+        metadata["domain_value"] = self._frame_domain_value(normalized_path, node.data, selected_axis, selected_index)
         return payload, metadata
 
-    def get_matrix_data(
+    def get_matrix_data(  # pylint: disable=too-many-locals
         self,
         path: str,
         frame_axis: int | None = None,
@@ -238,12 +248,30 @@ class DataContainerAdapter:
             "dtype": BINARY_DTYPE,
             "frame_axis": selected_axis,
             "frame_index": selected_index,
+            "domain_value": self._frame_domain_value(normalized_path, node.data, selected_axis, selected_index),
             "row_start": row_start,
             "row_end": row_end,
             "col_start": col_start,
             "col_end": col_end,
-            "values": values,
+            "values": self._serialize_value(values),
         }
+
+    def _thermal_domain(self, path: str, data: torch.Tensor) -> torch.Tensor | None:
+        if path != THERMAL_DATA_PATH or data.ndim != 3 or DOMAIN_VALUES_PATH not in self._container.nodes:
+            return None
+        node = self._container.nodes[DOMAIN_VALUES_PATH]
+        if isinstance(node, DataNode) and node.data.shape == (data.shape[2],) and not node.data.is_complex():
+            return node.data
+        return None
+
+    def _frame_domain_value(self, path: str, data: torch.Tensor, axis: int, index: int) -> float | None:
+        if axis != 2:
+            return None
+        domain = self._thermal_domain(path, data)
+        if domain is None:
+            return None
+        value = float(domain[index].item())
+        return value if isfinite(value) else None
 
     @staticmethod
     def _normalize_path(path: str) -> str:
@@ -347,7 +375,7 @@ class DataContainerAdapter:
             if selected_index < 0 or selected_index >= frame_count:
                 raise ValueError(f"frame_index must be in range [0, {frame_count})")
 
-            slicing = cast(list[slice | int], [slice(None)] * ndim)
+            slicing = cast("list[slice | int]", [slice(None)] * ndim)
             slicing[selected_axis] = selected_index
             frame = data[tuple(slicing)]
             if int(frame.ndim) != 2:
@@ -395,12 +423,9 @@ class DataContainerAdapter:
 
     def _serialize_value(self, value: Any) -> JsonValue:
         if value is None or isinstance(value, (str, int, float, bool)):
-            return value
+            return None if isinstance(value, float) and not isfinite(value) else value
 
-        if isinstance(value, tuple):
-            return [self._serialize_value(item) for item in value]
-
-        if isinstance(value, list):
+        if isinstance(value, (tuple, list)):
             return [self._serialize_value(item) for item in value]
 
         if isinstance(value, dict):

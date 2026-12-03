@@ -1,5 +1,6 @@
 import json
 from http.client import HTTPMessage
+from struct import pack
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -12,13 +13,13 @@ from pythermondt.visualization.server import ViewerServer
 
 
 def _read_json(url: str) -> tuple[int, dict]:
-    with urlopen(url, timeout=3) as response:  # noqa: S310
+    with urlopen(url, timeout=3) as response:
         payload = json.loads(response.read().decode("utf-8"))
         return response.status, payload
 
 
 def _read_binary(url: str) -> tuple[int, HTTPMessage, bytes]:
-    with urlopen(url, timeout=3) as response:  # noqa: S310
+    with urlopen(url, timeout=3) as response:
         payload = response.read()
         return response.status, response.headers, payload
 
@@ -69,6 +70,7 @@ def test_viewer_plot_meta_endpoint(viewer_container):
     assert payload["available_modes"] == ["matrix", "line", "heatmap"]
     assert payload["default_frame_axis"] == 2
     assert payload["default_frame_count"] == 4
+    assert payload["frame_domain"]["axis"] == 2
 
 
 def test_viewer_vector_binary_endpoint(viewer_container):
@@ -88,7 +90,7 @@ def test_viewer_vector_binary_endpoint(viewer_container):
     assert headers["X-PTNDT-Shape"] == "2"
     assert headers["X-PTNDT-Ndim"] == "1"
 
-    values = np.frombuffer(payload, dtype=np.float32)
+    values = np.frombuffer(payload, dtype="<f4")
     assert np.allclose(values, np.array([0.0, 0.2], dtype=np.float32))
 
 
@@ -106,12 +108,31 @@ def test_viewer_frame_binary_endpoint(viewer_container):
     assert status == 200
     assert headers["Content-Type"] == "application/octet-stream"
     assert headers["X-PTNDT-Dtype"] == "float32"
+    assert headers["X-PTNDT-Byte-Order"] == "little"
+    assert headers["X-PTNDT-Order"] == "C"
     assert headers["X-PTNDT-Shape"] == "2,3"
+    assert headers["X-PTNDT-Count"] == "6"
+    assert headers["Content-Length"] == "24"
+    assert headers["Cache-Control"] == "no-store"
     assert headers["X-PTNDT-Frame-Axis"] == "2"
     assert headers["X-PTNDT-Frame-Index"] == "1"
 
-    values = np.frombuffer(payload, dtype=np.float32)
-    assert np.array_equal(values, np.array([1, 5, 9, 13, 17, 21], dtype=np.float32))
+    assert float(headers["X-PTNDT-Domain-Value"]) == pytest.approx(0.1)
+    assert payload == pack("<6f", 1, 5, 9, 13, 17, 21)
+
+
+def test_frame_domain_is_only_reported_for_aligned_thermal_axis(viewer_container):
+    viewer = view(viewer_container, open_browser=False, block=False)
+    frame_url = f"{viewer.url}/api/v1/plot/frame.bin?path=/Data/Tdata&frame_index=0"
+    try:
+        _, spatial_headers, _ = _read_binary(f"{frame_url}&frame_axis=0")
+        viewer_container.update_dataset("/MetaData/DomainValues", np.array([1.0, 3.0]))
+        _, unaligned_headers, _ = _read_binary(f"{frame_url}&frame_axis=2")
+    finally:
+        viewer.stop()
+
+    assert "X-PTNDT-Domain-Value" not in spatial_headers
+    assert "X-PTNDT-Domain-Value" not in unaligned_headers
 
 
 def test_viewer_matrix_endpoint(viewer_container):
@@ -131,6 +152,18 @@ def test_viewer_matrix_endpoint(viewer_container):
     assert payload["row_end"] == 2
     assert payload["col_end"] == 2
     assert payload["values"] == [[2.0, 6.0], [14.0, 18.0]]
+    assert payload["domain_value"] == pytest.approx(0.2)
+
+
+def test_matrix_serializes_nonfinite_values_as_null(viewer_container):
+    viewer_container.add_dataset("/Data", "Nonfinite", np.array([[np.nan, np.inf, -np.inf, 0.0]]))
+    viewer = view(viewer_container, open_browser=False, block=False)
+    try:
+        _, payload = _read_json(f"{viewer.url}/api/v1/plot/matrix?path=/Data/Nonfinite")
+    finally:
+        viewer.stop()
+
+    assert payload["values"] == [[None, None, None, 0.0]]
 
 
 def test_viewer_invalid_path_returns_404(viewer_container):
@@ -139,7 +172,7 @@ def test_viewer_invalid_path_returns_404(viewer_container):
 
     try:
         with pytest.raises(HTTPError) as error:
-            urlopen(f"{viewer.url}/api/v1/node?path=/does/not/exist", timeout=3)  # noqa: S310
+            urlopen(f"{viewer.url}/api/v1/node?path=/does/not/exist", timeout=3)
         response_body = json.loads(error.value.read().decode("utf-8"))
     finally:
         viewer.stop()
@@ -148,16 +181,33 @@ def test_viewer_invalid_path_returns_404(viewer_container):
     assert "does not exist" in response_body["error"]
 
 
+def test_invalid_frame_returns_json_error(viewer_container):
+    viewer = view(viewer_container, open_browser=False, block=False)
+    try:
+        with pytest.raises(HTTPError) as error:
+            urlopen(f"{viewer.url}/api/v1/plot/frame.bin?path=/Data/Tdata&frame_index=4", timeout=3)
+        with error.value as response:
+            assert response.headers.get_content_type() == "application/json"
+            assert json.load(response) == {"error": "frame_index must be in range [0, 4)"}
+    finally:
+        viewer.stop()
+
+    assert error.value.code == 400
+
+
 def test_viewer_serves_static_assets(viewer_container):
     """Viewer serves the static frontend and vendored scripts."""
     viewer = view(viewer_container, open_browser=False, block=False)
 
     try:
-        with urlopen(f"{viewer.url}/", timeout=3) as index_response:  # noqa: S310
+        with urlopen(f"{viewer.url}/", timeout=3) as index_response:
             index_status = index_response.status
             html = index_response.read().decode("utf-8")
 
-        with urlopen(f"{viewer.url}/vendor/plotly-3.4.0.min.js", timeout=3) as script_response:  # noqa: S310
+        with urlopen(f"{viewer.url}/api.js", timeout=3) as api_response:
+            assert "javascript" in api_response.headers["Content-Type"]
+
+        with urlopen(f"{viewer.url}/vendor/plotly-3.4.0.min.js", timeout=3) as script_response:
             script_status = script_response.status
             script_content_type = script_response.headers["Content-Type"]
             script_head = script_response.read(128).decode("utf-8", errors="ignore")

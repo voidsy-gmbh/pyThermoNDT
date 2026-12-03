@@ -215,7 +215,7 @@ def test_viewer_serves_static_assets(viewer_container):
         viewer.stop()
 
     assert index_status == 200
-    assert "PyThermoNDT BaseViewer" in html
+    assert "PyThermoNDT | Container inspector" in html
     assert script_status == 200
     assert "javascript" in script_content_type
     assert "plotly" in script_head.lower()

@@ -1,787 +1,464 @@
-const API_PREFIX = "/api/v1";
+import { fetchJson, fetchPreview } from "./api.js";
+
+const THERMAL_DATA_PATH = "/Data/Tdata";
 const MAX_VECTOR_POINTS = 20000;
-const MATRIX_ROW_COUNT = 20;
-const MATRIX_COL_COUNT = 20;
-const HEATMAP_TRACE_TYPE = "heatmap";
+const modeLabels = { heatmap: "Heatmap", line: "Line plot", matrix: "Values table" };
+const byId = (id) => document.getElementById(id);
+const status = byId("status");
+const nodePath = byId("node-path");
+const nodeKind = byId("node-kind");
+const nodeFacts = byId("node-facts");
+const nodeMessage = byId("node-message");
+const nodeDetails = byId("node-details");
+const plotPanel = byId("plot-panel");
+const plot = byId("plot-container");
+const matrix = byId("matrix-container");
+const plotMessage = byId("plot-message");
+const frameControls = byId("frame-controls");
+const slider = byId("frame-slider");
+const previous = byId("previous-frame");
+const next = byId("next-frame");
+const mode = byId("view-mode");
+const axis = byId("frame-axis");
+const axisControl = byId("axis-control");
+const previewOptions = byId("preview-options");
+const themeSelect = byId("theme");
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const numberFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 8 });
 
-const statusElement = document.getElementById("status");
-const treeRootElement = document.getElementById("tree-root");
-const nodeJsonElement = document.getElementById("node-json");
+let selection;
+let previewRequest;
+let scheduledFrame;
+// Plotly operations on the same element must finish in order, even after a fetch is aborted.
+let plotUpdate = Promise.resolve();
 
-const plotPanelElement = document.getElementById("plot-panel");
-const plotInfoElement = document.getElementById("plot-info");
-const plotMessageElement = document.getElementById("plot-message");
-const plotContainerElement = document.getElementById("plot-container");
-const matrixContainerElement = document.getElementById("matrix-container");
-
-const viewModeElement = document.getElementById("view-mode");
-const modeOriginElement = document.getElementById("mode-origin");
-
-const frameControlsElement = document.getElementById("frame-controls");
-const frameAxisElement = document.getElementById("frame-axis");
-const frameSliderElement = document.getElementById("frame-slider");
-const frameLabelElement = document.getElementById("frame-label");
-
-let selectedNodePath = null;
-let selectedNodeType = null;
-let selectedTreeItem = null;
-let selectedPlotMeta = null;
-let selectionVersion = 0;
-
-let frameRequestController = null;
-let frameRequestVersion = 0;
-
-let currentMode = null;
-let modeOrigin = "auto";
-let renderedMode = null;
-let renderedPath = null;
-let frameRenderScheduled = false;
-
-function setStatus(message, isError = false) {
-  statusElement.textContent = message;
-  statusElement.className = isError ? "status-error" : "status-ok";
-}
-
-function setPlotMessage(message, isError = false) {
-  plotMessageElement.textContent = message;
-  plotMessageElement.className = isError ? "plot-message plot-message-error" : "plot-message";
-}
-
-function setModeOriginLabel() {
-  modeOriginElement.textContent = modeOrigin === "manual" ? "Manual" : "Auto";
-}
-
-async function fetchJson(url) {
-  const response = await fetch(url);
-  let payload = null;
-
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
-
-  if (!response.ok) {
-    if (payload && payload.error) {
-      throw new Error(payload.error);
-    }
-    throw new Error(`HTTP ${response.status}`);
-  }
-
-  return payload;
-}
-
-function parseShapeHeader(shapeHeader) {
-  if (!shapeHeader) {
-    return [];
-  }
-  return shapeHeader
-    .split(",")
-    .filter((part) => part.length > 0)
-    .map((part) => Number.parseInt(part, 10));
-}
-
-function normalizePlotMeta(meta) {
-  if (!meta || typeof meta !== "object") {
-    return {
-      ndim: 0,
-      shape: [],
-      available_modes: ["line"],
-      default_mode: "line",
-      frame_axis_options: [],
-      default_frame_axis: null,
-      numel: 0,
-    };
-  }
-
-  const shape = Array.isArray(meta.shape) ? meta.shape : [];
-  const ndim = Number.isInteger(meta.ndim) ? meta.ndim : shape.length;
-
-  let availableModes = Array.isArray(meta.available_modes) ? meta.available_modes : [];
-
-  if (availableModes.length === 0) {
-    if (ndim === 1) {
-      availableModes = ["matrix", "line"];
-    } else if (ndim === 2 || ndim === 3) {
-      availableModes = ["matrix", "line", "heatmap"];
-    } else {
-      availableModes = ["line"];
-    }
-  }
-
-  let defaultMode = typeof meta.default_mode === "string" ? meta.default_mode : null;
-  if (!defaultMode || !availableModes.includes(defaultMode)) {
-    if (meta.render_mode === "frames" || meta.render_mode === "heatmap") {
-      defaultMode = availableModes.includes("heatmap") ? "heatmap" : availableModes[0];
-    } else if (meta.render_mode === "line") {
-      defaultMode = availableModes.includes("line") ? "line" : availableModes[0];
-    } else {
-      defaultMode = availableModes[0];
-    }
-  }
-
-  let frameAxisOptions = Array.isArray(meta.frame_axis_options) ? meta.frame_axis_options : [];
-  if (ndim === 3 && frameAxisOptions.length === 0 && shape.length === 3) {
-    frameAxisOptions = [0, 1, 2];
-  }
-
-  let defaultFrameAxis = Number.isInteger(meta.default_frame_axis) ? meta.default_frame_axis : null;
-  if (ndim === 3 && defaultFrameAxis === null) {
-    defaultFrameAxis = 2;
-  }
-
+function plotColors() {
+  const styles = getComputedStyle(document.documentElement);
   return {
-    ...meta,
-    ndim,
-    shape,
-    available_modes: availableModes,
-    default_mode: defaultMode,
-    frame_axis_options: frameAxisOptions,
-    default_frame_axis: defaultFrameAxis,
+    text: styles.getPropertyValue("--muted").trim(),
+    grid: styles.getPropertyValue("--border").trim(),
+    accent: styles.getPropertyValue("--accent").trim(),
   };
 }
 
-async function fetchBinary(url, signal) {
-  const response = await fetch(url, { signal });
+function applyTheme() {
+  document.documentElement.dataset.theme = themeSelect.value === "system"
+    ? (systemTheme.matches ? "dark" : "light")
+    : themeSelect.value;
+  plotUpdate = plotUpdate.then(() => {
+    if (!plot.data?.length) return;
+    const { text, grid, accent } = plotColors();
+    const style = plot.data[0].type === "scatter" ? { "line.color": accent } : {};
+    return window.Plotly.update(plot, style, {
+      "font.color": text,
+      "modebar.color": text,
+      "modebar.activecolor": accent,
+      "xaxis.gridcolor": grid,
+      "yaxis.gridcolor": grid,
+      "xaxis.zerolinecolor": grid,
+      "yaxis.zerolinecolor": grid,
+    });
+  }).catch((error) => console.error("Could not update plot theme:", error));
+}
 
-  if (!response.ok) {
-    let message = `HTTP ${response.status}`;
-    try {
-      const payload = await response.json();
-      if (payload.error) {
-        message = payload.error;
-      }
-    } catch {
-      // Keep generic fallback.
+function setPlotMessage(text, error = false) {
+  plotMessage.textContent = text;
+  plotMessage.hidden = !text;
+  plotMessage.classList.toggle("error", error);
+}
+
+function renderDetails(node) {
+  nodeKind.textContent = { dataset: "Dataset", group: "Group", root: "Container root" }[node.node_type];
+  nodePath.textContent = node.path;
+  nodeFacts.replaceChildren();
+  nodeFacts.hidden = node.node_type !== "dataset";
+  if (!nodeFacts.hidden) {
+    for (const [label, value] of [
+      ["Shape", node.shape.join(" × ") || "Scalar"],
+      ["Data type", node.dtype.replace(/^torch\./, "")],
+      ["Units", node.unit_label || "Unspecified"],
+    ]) {
+      const fact = document.createElement("div");
+      const term = document.createElement("dt");
+      const description = document.createElement("dd");
+      term.textContent = label;
+      description.textContent = value;
+      fact.append(term, description);
+      nodeFacts.append(fact);
     }
-    throw new Error(message);
   }
-
-  const dtype = response.headers.get("X-PTNDT-Dtype");
-  if (dtype !== "float32") {
-    throw new Error(`Unsupported binary dtype '${dtype}'.`);
+  const attributes = Object.entries(node.attributes);
+  const attributeList = byId("node-attributes");
+  attributeList.replaceChildren();
+  for (const [name, value] of attributes) {
+    const term = document.createElement("dt");
+    const description = document.createElement("dd");
+    term.textContent = name;
+    description.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    attributeList.append(term, description);
   }
-
-  const shape = parseShapeHeader(response.headers.get("X-PTNDT-Shape"));
-  const buffer = await response.arrayBuffer();
-  return {
-    values: new Float32Array(buffer),
-    shape,
-  };
+  nodeDetails.hidden = attributes.length === 0;
+  nodeDetails.open = false;
 }
 
-function nodeIcon(nodeType) {
-  if (nodeType === "root") {
-    return "R";
+function setOptions(select, entries, value) {
+  select.replaceChildren(...entries.map(([key, label]) => new Option(label, key)));
+  select.value = String(value);
+}
+
+function configurePreview(meta) {
+  setOptions(mode, meta.available_modes.map((name) => [name, modeLabels[name]]), meta.default_mode);
+  setOptions(axis, meta.frame_axis_options.map((index) => [
+    index, `Axis ${index} · ${meta.shape[index]} slices`,
+  ]), meta.default_frame_axis);
+  previewOptions.open = false;
+  previewOptions.hidden = false;
+  byId("frame-domain").textContent = "";
+  slider.value = 0;
+  syncFrameControls();
+  plotPanel.hidden = false;
+}
+
+function syncFrameControls() {
+  const { meta } = selection;
+  const showFrames = meta.ndim === 3 && mode.value !== "line" && meta.numel > 0;
+  frameControls.hidden = !showFrames;
+  axisControl.hidden = !showFrames;
+  if (!showFrames) return;
+
+  slider.max = meta.shape[Number(axis.value)] - 1;
+  const frame = slider.valueAsNumber;
+  byId("frame-label").textContent = `${frame} / ${slider.max}`;
+  previous.disabled = frame === 0;
+  next.disabled = frame === Number(slider.max);
+}
+
+function showRenderedFrame(frameAxis, frameIndex, value) {
+  if (frameControls.hidden) return;
+  const domain = selection.meta.frame_domain;
+  let label = `Showing ${frameIndex}`;
+  if (frameAxis !== Number(selection.meta.default_frame_axis)) {
+    label += ` on axis ${frameAxis}`;
   }
-  if (nodeType === "group") {
-    return "G";
+  if (domain?.axis === frameAxis && Number.isFinite(value)) {
+    const coordinate = numberFormat.format(value);
+    label += ` · ${domain.quantity || "Domain"}: ${coordinate} ${domain.symbol ?? ""}`;
   }
-  return "D";
+  byId("frame-domain").textContent = label.trim();
 }
 
-function clearSelection() {
-  if (selectedTreeItem) {
-    selectedTreeItem.classList.remove("selected");
-  }
-}
-
-function clearPlot() {
-  if (window.Plotly && plotContainerElement.dataset.hasPlot === "true") {
-    window.Plotly.purge(plotContainerElement);
-  }
-  plotContainerElement.dataset.hasPlot = "false";
-  plotContainerElement.dataset.plotType = "";
-  plotContainerElement.innerHTML = "";
-  plotContainerElement.hidden = true;
-
-  matrixContainerElement.innerHTML = "";
-  matrixContainerElement.hidden = true;
-
-  frameControlsElement.hidden = true;
-  setPlotMessage("");
-  plotInfoElement.textContent = "";
-
-  renderedMode = null;
-  renderedPath = null;
-}
-
-function hidePlotPanel() {
-  selectedPlotMeta = null;
-  plotPanelElement.hidden = true;
-  clearPlot();
-}
-
-function reshapeToMatrix(values, rows, cols) {
-  if (rows * cols !== values.length) {
-    throw new Error(`Unexpected frame size: expected ${rows * cols} values, received ${values.length}.`);
-  }
-
-  const matrix = new Array(rows);
-  for (let row = 0; row < rows; row += 1) {
-    const start = row * cols;
-    matrix[row] = Array.from(values.subarray(start, start + cols));
-  }
-  return matrix;
-}
-
-function resetFrameRequests() {
-  frameRequestVersion += 1;
-  if (frameRequestController) {
-    frameRequestController.abort();
-    frameRequestController = null;
-  }
-}
-
-function getSelectedFrameAxis() {
-  return Number.parseInt(frameAxisElement.value, 10);
-}
-
-function getSelectedFrameIndex() {
-  return Number.parseInt(frameSliderElement.value, 10);
-}
-
-function updateFrameLabel(index, frameCount) {
-  frameLabelElement.textContent = `${index} / ${Math.max(frameCount - 1, 0)}`;
-}
-
-function buildFrameAxisOptions(meta, selectedAxis) {
-  frameAxisElement.innerHTML = "";
-  for (const axis of meta.frame_axis_options) {
-    const option = document.createElement("option");
-    option.value = String(axis);
-    option.textContent = `Axis ${axis} (size ${meta.shape[axis]})`;
-    frameAxisElement.appendChild(option);
-  }
-
-  frameAxisElement.value = String(selectedAxis);
-}
-
-function syncFrameControls(meta, frameAxis, frameIndex = 0) {
-  const frameCount = meta.shape[frameAxis];
-  frameSliderElement.min = "0";
-  frameSliderElement.max = String(Math.max(frameCount - 1, 0));
-  frameSliderElement.step = "1";
-  frameSliderElement.value = String(Math.min(frameIndex, Math.max(frameCount - 1, 0)));
-  updateFrameLabel(getSelectedFrameIndex(), frameCount);
-}
-
-function shouldShowFrameControls(mode, meta) {
-  return meta.ndim === 3 && (mode === "heatmap" || mode === "matrix");
-}
-
-function configureFrameControls(mode, meta) {
-  if (!shouldShowFrameControls(mode, meta)) {
-    frameControlsElement.hidden = true;
-    return;
-  }
-
-  const previousAxis = Number.parseInt(frameAxisElement.value || "-999", 10);
-  const previousIndex = Number.parseInt(frameSliderElement.value || "0", 10);
-  const axisIsValid = meta.frame_axis_options.includes(previousAxis);
-  const targetAxis = axisIsValid ? previousAxis : Number.parseInt(String(meta.default_frame_axis), 10);
-
-  frameControlsElement.hidden = false;
-  buildFrameAxisOptions(meta, targetAxis);
-  syncFrameControls(meta, targetAxis, previousIndex);
-}
-
-function buildModeOptions(meta) {
-  viewModeElement.innerHTML = "";
-  for (const mode of meta.available_modes) {
-    const option = document.createElement("option");
-    option.value = mode;
-    option.textContent = mode[0].toUpperCase() + mode.slice(1);
-    viewModeElement.appendChild(option);
-  }
-
-  viewModeElement.value = meta.default_mode;
-}
-
-function renderMatrixTable(payload) {
-  matrixContainerElement.innerHTML = "";
-  matrixContainerElement.hidden = false;
-  plotContainerElement.hidden = true;
-
-  const rows = payload.shape[0];
-  const cols = payload.shape[1];
-  const showingRows = payload.row_end - payload.row_start;
-  const showingCols = payload.col_end - payload.col_start;
-
-  const caption = document.createElement("p");
-  caption.className = "matrix-caption";
-  caption.textContent = `Showing rows ${payload.row_start}..${payload.row_end - 1} of ${rows}, columns ${payload.col_start}..${payload.col_end - 1} of ${cols}`;
-  matrixContainerElement.appendChild(caption);
-
+function renderMatrix(data) {
   const table = document.createElement("table");
   table.className = "matrix-table";
+  const caption = table.createCaption();
+  caption.textContent = `Rows ${data.row_start}–${data.row_end - 1} of ${data.shape[0]} · `
+    + `Columns ${data.col_start}–${data.col_end - 1} of ${data.shape[1]}`;
 
-  const thead = document.createElement("thead");
-  const headerRow = document.createElement("tr");
-  const corner = document.createElement("th");
-  corner.textContent = "r\\c";
-  headerRow.appendChild(corner);
-
-  for (let col = 0; col < showingCols; col += 1) {
-    const th = document.createElement("th");
-    th.textContent = String(payload.col_start + col);
-    headerRow.appendChild(th);
+  const header = table.createTHead().insertRow();
+  for (const value of ["Row / col", ...data.values[0].map((_, index) => data.col_start + index)]) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = value;
+    header.append(cell);
   }
-  thead.appendChild(headerRow);
-  table.appendChild(thead);
 
-  const tbody = document.createElement("tbody");
-  payload.values.forEach((rowValues, rowIdx) => {
-    const tr = document.createElement("tr");
-    const rowHeader = document.createElement("th");
-    rowHeader.textContent = String(payload.row_start + rowIdx);
-    tr.appendChild(rowHeader);
-
-    rowValues.forEach((value) => {
-      const td = document.createElement("td");
-      td.textContent = Number(value).toFixed(4);
-      tr.appendChild(td);
+  const body = table.createTBody();
+  data.values.forEach((values, index) => {
+    const row = body.insertRow();
+    const label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = data.row_start + index;
+    row.append(label);
+    values.forEach((value) => {
+      row.insertCell().textContent = value === null ? "—" : numberFormat.format(value);
     });
-
-    tbody.appendChild(tr);
   });
-  table.appendChild(tbody);
-  matrixContainerElement.appendChild(table);
+  matrix.replaceChildren(table);
+  matrix.hidden = false;
+  plot.hidden = true;
 }
 
-async function renderLineMode(path, token) {
-  const totalValues = selectedPlotMeta.numel;
-  const stride = Math.max(1, Math.ceil(totalValues / MAX_VECTOR_POINTS));
-  const count = Math.min(MAX_VECTOR_POINTS, totalValues);
-
-  const vectorUrl =
-    `${API_PREFIX}/plot/vector.bin?path=${encodeURIComponent(path)}` +
-    `&start=0&count=${count}&stride=${stride}`;
-
-  setPlotMessage("Loading vector data...");
-  const payload = await fetchBinary(vectorUrl, null);
-  if (token !== selectionVersion) {
-    return;
-  }
-
-  const yValues = Array.from(payload.values);
-  const xValues = new Array(yValues.length);
-  for (let idx = 0; idx < yValues.length; idx += 1) {
-    xValues[idx] = idx * stride;
-  }
-
-  const trace = {
-    type: "scattergl",
-    mode: "lines",
-    x: xValues,
-    y: yValues,
-    line: { color: "#2f6fab", width: 2 },
-    name: path,
-  };
-
-  const layout = {
-    margin: { l: 55, r: 20, t: 20, b: 45 },
-    xaxis: { title: "Index" },
-    yaxis: { title: "Value" },
-    paper_bgcolor: "#ffffff",
-    plot_bgcolor: "#ffffff",
-  };
-
-  const config = {
-    displaylogo: false,
-    responsive: true,
-    modeBarButtonsToRemove: ["lasso2d", "select2d"],
-  };
-
-  plotContainerElement.hidden = false;
-  matrixContainerElement.hidden = true;
-  await window.Plotly.react(plotContainerElement, [trace], layout, config);
-  plotContainerElement.dataset.hasPlot = "true";
-
-  if (stride > 1) {
-    setPlotMessage(`Displaying downsampled data (stride ${stride}).`);
-  } else {
-    setPlotMessage("");
-  }
-
-  plotInfoElement.textContent = `${path} | line mode | ${totalValues} values`;
+function drawPlot(trace, layout, signal) {
+  const update = plotUpdate.then(async () => {
+    if (signal.aborted) return;
+    const { text, grid, accent } = plotColors();
+    const axisColors = { gridcolor: grid, zerolinecolor: grid };
+    if (trace.type === "scatter") trace.line.color = accent;
+    if (plot.hidden) plot.classList.add("pending");
+    plot.hidden = false;
+    try {
+      await window.Plotly.react(plot, [trace], {
+        margin: { l: 50, r: 28, t: 38, b: 46 },
+        font: { family: "system-ui, sans-serif", color: text, size: 12 },
+        paper_bgcolor: "transparent",
+        plot_bgcolor: "transparent",
+        modebar: { bgcolor: "transparent", color: text, activecolor: accent },
+        ...layout,
+        xaxis: { ...layout.xaxis, ...axisColors },
+        yaxis: { ...layout.yaxis, ...axisColors },
+      }, {
+        displaylogo: false,
+        responsive: true,
+        modeBarButtonsToRemove: ["lasso2d", "select2d"],
+      });
+    } finally {
+      if (!signal.aborted) {
+        plot.classList.remove("pending");
+      }
+    }
+    if (!signal.aborted) matrix.hidden = true;
+  });
+  plotUpdate = update.catch(() => {});
+  return update;
 }
 
-async function loadFrameBinary(path, frameAxis, frameIndex) {
-  resetFrameRequests();
-  const requestVersion = frameRequestVersion;
+async function renderPreview() {
+  cancelPreview();
   const controller = new AbortController();
-  frameRequestController = controller;
+  const { signal } = controller;
+  previewRequest = controller;
+  const { path, meta, node } = selection;
+  const display = mode.value;
+  const frameAxis = meta.ndim === 3 ? Number(axis.value) : -1;
+  const frameIndex = meta.ndim === 3 ? slider.valueAsNumber : 0;
+  const frameParams = { path, frame_axis: frameAxis, frame_index: frameIndex };
+  const unit = (node.unit_label || "Value").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const layout = { uirevision: JSON.stringify([path, display, frameAxis]) };
 
-  const frameUrl =
-    `${API_PREFIX}/plot/frame.bin?path=${encodeURIComponent(path)}` +
-    `&frame_axis=${frameAxis}&frame_index=${frameIndex}`;
-
-  const payload = await fetchBinary(frameUrl, controller.signal);
-  if (requestVersion !== frameRequestVersion) {
-    return null;
-  }
-
-  if (payload.shape.length !== 2) {
-    throw new Error(`Expected a 2D frame payload, got shape '${payload.shape}'.`);
-  }
-
-  return payload;
-}
-
-async function renderHeatmapMode(path, token) {
-  const incrementalUpdate =
-    plotContainerElement.dataset.hasPlot === "true" && plotContainerElement.dataset.plotType === "heatmap";
-
-  let frameAxis = -1;
-  let frameIndex = 0;
-
-  if (selectedPlotMeta.ndim === 3) {
-    frameAxis = getSelectedFrameAxis();
-    frameIndex = getSelectedFrameIndex();
-  }
-
-  if (!incrementalUpdate) {
-    setPlotMessage("Loading heatmap data...");
-  }
-  const payload = await loadFrameBinary(path, frameAxis, frameIndex);
-  if (payload === null || token !== selectionVersion) {
+  if (meta.numel === 0 || meta.ndim === 0) {
+    setPlotMessage(meta.numel === 0 ? "This dataset is empty." : "A scalar dataset has no plot preview.");
     return;
   }
-
-  const rows = payload.shape[0];
-  const cols = payload.shape[1];
-  const zValues = reshapeToMatrix(payload.values, rows, cols);
-
-  const titleText = selectedPlotMeta.ndim === 3 ? `Frame ${frameIndex} (axis ${frameAxis})` : "Matrix";
-
-  plotContainerElement.hidden = false;
-  matrixContainerElement.hidden = true;
-
-  if (!incrementalUpdate) {
-    const trace = {
-      type: HEATMAP_TRACE_TYPE,
-      z: zValues,
-      colorscale: "Viridis",
-      zsmooth: false,
-      colorbar: { title: "Value" },
-      hovertemplate: "x=%{x}<br>y=%{y}<br>z=%{z}<extra></extra>",
-    };
-
-    const layout = {
-      margin: { l: 60, r: 20, t: 30, b: 45 },
-      title: { text: titleText, font: { size: 13 } },
-      xaxis: { title: "Column" },
-      yaxis: { title: "Row", autorange: "reversed" },
-      paper_bgcolor: "#ffffff",
-      plot_bgcolor: "#ffffff",
-    };
-
-    const config = {
-      displaylogo: false,
-      responsive: true,
-      modeBarButtonsToRemove: ["lasso2d", "select2d"],
-    };
-
-    await window.Plotly.react(plotContainerElement, [trace], layout, config);
-  } else {
-    await window.Plotly.restyle(plotContainerElement, { z: [zValues] }, [0]);
-    await window.Plotly.relayout(plotContainerElement, { "title.text": titleText });
-  }
-
-  plotContainerElement.dataset.hasPlot = "true";
-  plotContainerElement.dataset.plotType = "heatmap";
-  setPlotMessage("");
-  plotInfoElement.textContent = `${path} | heatmap ${rows} x ${cols} | dtype float32`;
-}
-
-async function renderMatrixMode(path, token) {
-  let frameAxis = -1;
-  let frameIndex = 0;
-  if (selectedPlotMeta.ndim === 3) {
-    frameAxis = getSelectedFrameAxis();
-    frameIndex = getSelectedFrameIndex();
-  }
-
-  const matrixUrl =
-    `${API_PREFIX}/plot/matrix?path=${encodeURIComponent(path)}` +
-    `&frame_axis=${frameAxis}&frame_index=${frameIndex}` +
-    `&row_start=0&row_count=${MATRIX_ROW_COUNT}&col_start=0&col_count=${MATRIX_COL_COUNT}`;
-
-  setPlotMessage("Loading matrix table...");
-  const payload = await fetchJson(matrixUrl);
-  if (token !== selectionVersion) {
-    return;
-  }
-
-  renderMatrixTable(payload);
-  setPlotMessage("");
-  plotInfoElement.textContent = `${path} | matrix mode | shape ${payload.shape[0]} x ${payload.shape[1]}`;
-}
-
-async function renderCurrentMode(token) {
-  if (!selectedNodePath || !selectedPlotMeta || !currentMode) {
-    return;
-  }
-
-  const rendererChanged = renderedMode !== currentMode || renderedPath !== selectedNodePath;
-  const showFrameControls = shouldShowFrameControls(currentMode, selectedPlotMeta);
-  const controlsNeedRefresh =
-    rendererChanged ||
-    (showFrameControls && frameControlsElement.hidden) ||
-    (!showFrameControls && !frameControlsElement.hidden);
-
-  if (rendererChanged) {
-    clearPlot();
-    renderedMode = currentMode;
-    renderedPath = selectedNodePath;
-  }
-
-  if (controlsNeedRefresh) {
-    configureFrameControls(currentMode, selectedPlotMeta);
-  }
-
-  if (currentMode === "line") {
-    await renderLineMode(selectedNodePath, token);
-    return;
-  }
-
-  if (currentMode === "heatmap") {
-    await renderHeatmapMode(selectedNodePath, token);
-    return;
-  }
-
-  if (currentMode === "matrix") {
-    await renderMatrixMode(selectedNodePath, token);
-    return;
-  }
-
-  setPlotMessage(`Unknown mode '${currentMode}'.`, true);
-}
-
-async function applyMode(mode, origin = "manual") {
-  if (!selectedPlotMeta || !selectedPlotMeta.available_modes.includes(mode)) {
-    return;
-  }
-
-  currentMode = mode;
-  modeOrigin = origin;
-  setModeOriginLabel();
-
-  viewModeElement.value = mode;
-  const token = selectionVersion;
+  setPlotMessage(plot.hidden && matrix.hidden ? "Loading preview…" : "");
 
   try {
-    await renderCurrentMode(token);
-  } catch (error) {
-    if (error.name === "AbortError") {
+    if (display === "matrix") {
+      const data = await fetchJson("/plot/matrix", frameParams, signal);
+      if (signal.aborted) return;
+      renderMatrix(data);
+      showRenderedFrame(frameAxis, frameIndex, data.domain_value);
+    } else if (display === "heatmap") {
+      const { values, shape: [rows, cols], domainValue } = await fetchPreview(
+        "/plot/frame.bin", frameParams, 2, signal,
+      );
+      if (signal.aborted) return;
+      const z = Array.from({ length: rows }, (_, row) => Array.from(values.subarray(row * cols, (row + 1) * cols)));
+      await drawPlot({
+        type: "heatmap",
+        z,
+        colorscale: "Viridis",
+        zsmooth: false,
+        colorbar: { title: { text: unit }, thickness: 14 },
+        hovertemplate: "Column %{x}<br>Row %{y}<br>Value %{z:.6g}<extra></extra>",
+      }, {
+        ...layout,
+        xaxis: { title: { text: "Column" }, constrain: "domain" },
+        yaxis: {
+          title: { text: "Row" }, autorange: "reversed", scaleanchor: "x", constrain: "domain",
+        },
+      }, signal);
+      if (signal.aborted) return;
+      showRenderedFrame(frameAxis, frameIndex, domainValue);
+    } else {
+      const stride = Math.max(1, Math.ceil(meta.numel / MAX_VECTOR_POINTS));
+      const count = Math.ceil(meta.numel / stride);
+      const { values } = await fetchPreview("/plot/vector.bin", { path, count, stride }, 1, signal);
+      if (signal.aborted) return;
+      await drawPlot({
+        type: "scatter",
+        mode: values.length === 1 ? "markers" : "lines",
+        x: Array.from(values, (_, index) => index * stride),
+        y: Array.from(values),
+        line: { width: 2 },
+      }, {
+        ...layout,
+        xaxis: { title: { text: meta.ndim === 1 ? "Index" : "Flattened index" } },
+        yaxis: { title: { text: unit } },
+      }, signal);
+      if (signal.aborted) return;
+      byId("frame-domain").textContent = "";
+      setPlotMessage(stride > 1 ? `Preview shows every ${stride} values.` : "");
       return;
     }
-    setPlotMessage(String(error), true);
-    setStatus(String(error), true);
+    setPlotMessage("");
+  } catch (error) {
+    if (!signal.aborted) setPlotMessage(error.message, true);
   }
 }
 
-async function preparePlotModes(path, meta) {
-  selectedPlotMeta = meta;
-  buildModeOptions(meta);
-  setModeOriginLabel();
-
-  currentMode = meta.default_mode;
-  modeOrigin = "auto";
-  setModeOriginLabel();
-  await applyMode(currentMode, "auto");
-  plotPanelElement.hidden = false;
-}
-
-async function selectNode(path, nodeType, treeItem) {
-  clearSelection();
-  selectedTreeItem = treeItem;
-  selectedTreeItem.classList.add("selected");
-
-  selectionVersion += 1;
-  const localVersion = selectionVersion;
-
-  selectedNodePath = path;
-  selectedNodeType = nodeType;
-  resetFrameRequests();
-
-  const detailsUrl = `${API_PREFIX}/node?path=${encodeURIComponent(path)}`;
-  const payload = await fetchJson(detailsUrl);
-  if (localVersion !== selectionVersion) {
-    return;
-  }
-
-  nodeJsonElement.textContent = JSON.stringify(payload, null, 2);
-
-  if (selectedNodeType !== "dataset") {
-    hidePlotPanel();
-    return;
-  }
-
-  const plotMetaUrl = `${API_PREFIX}/plot/meta?path=${encodeURIComponent(path)}`;
-  const plotMetaRaw = await fetchJson(plotMetaUrl);
-  const plotMeta = normalizePlotMeta(plotMetaRaw);
-  if (localVersion !== selectionVersion) {
-    return;
-  }
-
-  await preparePlotModes(path, plotMeta);
-}
-
-async function loadChildren(path, listElement) {
-  const payload = await fetchJson(`${API_PREFIX}/tree?path=${encodeURIComponent(path)}`);
-  listElement.innerHTML = "";
-
-  for (const child of payload.children) {
-    const item = createTreeNodeElement(child);
-    listElement.appendChild(item);
+function cancelPreview() {
+  previewRequest?.abort();
+  if (scheduledFrame !== undefined) {
+    cancelAnimationFrame(scheduledFrame);
+    scheduledFrame = undefined;
   }
 }
 
-function createTreeNodeElement(node) {
-  const listItem = document.createElement("li");
-  listItem.className = "tree-item";
+function changeFrame() {
+  cancelPreview();
+  syncFrameControls();
+  scheduledFrame = requestAnimationFrame(() => {
+    scheduledFrame = undefined;
+    void renderPreview();
+  });
+}
 
+async function selectNode(path, type, button) {
+  selection?.controller.abort();
+  selection?.button.removeAttribute("aria-current");
+  cancelPreview();
+  button.setAttribute("aria-current", "true");
+  const controller = new AbortController();
+  const { signal } = controller;
+  selection = { path, button, controller };
+  plotPanel.hidden = true;
+  plot.hidden = true;
+  matrix.hidden = true;
+  nodeDetails.hidden = true;
+  previewOptions.hidden = true;
+  nodeFacts.hidden = true;
+  nodeKind.textContent = "Loading…";
+  nodePath.textContent = path;
+  nodeMessage.hidden = false;
+  nodeMessage.textContent = "Loading dataset details…";
+
+  try {
+    const [node, meta] = await Promise.all([
+      fetchJson("/node", { path }, signal),
+      type === "dataset" ? fetchJson("/plot/meta", { path }, signal) : null,
+    ]);
+    if (signal.aborted) return;
+    renderDetails(node);
+    if (meta) {
+      selection.node = node;
+      selection.meta = meta;
+      nodeMessage.hidden = true;
+      configurePreview(meta);
+      await renderPreview();
+    } else {
+      nodeMessage.textContent = "Select a dataset in the tree to see a preview.";
+    }
+  } catch (error) {
+    if (!signal.aborted) nodeMessage.textContent = error.message;
+  }
+}
+
+async function loadBranch(path, list) {
+  const { children } = await fetchJson("/tree", { path });
+  return children.map((node) => addTreeNode(list, node));
+}
+
+function addTreeNode(list, node) {
+  const item = document.createElement("li");
   const row = document.createElement("div");
   row.className = "tree-row";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "tree-toggle";
+  toggle.textContent = node.has_children ? "▸" : "";
+  toggle.disabled = !node.has_children;
+  toggle.setAttribute("aria-label", `Toggle ${node.path}`);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "tree-label";
+  button.dataset.kind = node.node_type;
+  button.textContent = node.name;
+  button.title = node.path;
 
-  const toggleButton = document.createElement("button");
-  toggleButton.type = "button";
-  toggleButton.className = "tree-toggle";
-  toggleButton.textContent = node.has_children ? ">" : "";
-  toggleButton.disabled = !node.has_children;
-  row.appendChild(toggleButton);
+  const branch = document.createElement("ul");
+  branch.className = "tree-children";
+  branch.hidden = true;
+  row.append(toggle, button);
+  item.append(row, branch);
+  list.append(item);
 
-  const labelButton = document.createElement("button");
-  labelButton.type = "button";
-  labelButton.className = "tree-label";
-  labelButton.textContent = `[${nodeIcon(node.node_type)}] ${node.name}`;
-  row.appendChild(labelButton);
-
-  listItem.appendChild(row);
-
-  const childrenList = document.createElement("ul");
-  childrenList.className = "tree-children";
-  childrenList.hidden = true;
-  listItem.appendChild(childrenList);
-
-  labelButton.addEventListener("click", async () => {
-    try {
-      await selectNode(node.path, node.node_type, row);
-      setStatus(`Selected ${node.path}`);
-    } catch (error) {
-      setStatus(String(error), true);
-    }
-  });
-
+  let children;
+  async function expand() {
+    children ??= await loadBranch(node.path, branch);
+    branch.hidden = false;
+    toggle.textContent = "▾";
+    toggle.setAttribute("aria-expanded", "true");
+    return children;
+  }
   if (node.has_children) {
-    toggleButton.addEventListener("click", async () => {
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", async () => {
+      if (!branch.hidden) {
+        branch.hidden = true;
+        toggle.textContent = "▸";
+        toggle.setAttribute("aria-expanded", "false");
+        return;
+      }
+      toggle.disabled = true;
       try {
-        if (!childrenList.dataset.loaded) {
-          await loadChildren(node.path, childrenList);
-          childrenList.dataset.loaded = "true";
-        }
-
-        const isExpanded = !childrenList.hidden;
-        childrenList.hidden = isExpanded;
-        toggleButton.textContent = isExpanded ? ">" : "v";
+        await expand();
       } catch (error) {
-        setStatus(String(error), true);
+        status.textContent = error.message;
+        status.classList.add("error");
+      } finally {
+        toggle.disabled = false;
       }
     });
   }
-
-  return listItem;
+  const select = () => selectNode(node.path, node.node_type, button);
+  button.addEventListener("click", select);
+  return { path: node.path, hasChildren: node.has_children, expand, select };
 }
 
-function scheduleFrameRender() {
-  if (frameRenderScheduled) {
-    return;
-  }
-
-  frameRenderScheduled = true;
-  window.requestAnimationFrame(() => {
-    frameRenderScheduled = false;
-    void applyMode(currentMode, modeOrigin);
-  });
-}
-
-async function initializeTree() {
-  const treeList = document.createElement("ul");
-  treeList.className = "tree-list";
-  treeRootElement.appendChild(treeList);
-
-  const rootNode = {
-    path: "/",
-    name: "/",
-    node_type: "root",
-    has_children: true,
-  };
-
-  const rootItem = createTreeNodeElement(rootNode);
-  treeList.appendChild(rootItem);
-
-  const rootChildren = rootItem.querySelector(".tree-children");
-  const rootToggle = rootItem.querySelector(".tree-toggle");
-  const rootRow = rootItem.querySelector(".tree-row");
-
-  await loadChildren("/", rootChildren);
-  rootChildren.dataset.loaded = "true";
-  rootChildren.hidden = false;
-  rootToggle.textContent = "v";
-
-  await selectNode("/", "root", rootRow);
-}
-
-viewModeElement.addEventListener("change", async () => {
-  if (!selectedPlotMeta) {
-    return;
-  }
-  await applyMode(viewModeElement.value, "manual");
+mode.addEventListener("change", () => {
+  syncFrameControls();
+  void renderPreview();
 });
-
-frameAxisElement.addEventListener("change", async () => {
-  if (!selectedPlotMeta || !currentMode) {
-    return;
-  }
-
-  if (!shouldShowFrameControls(currentMode, selectedPlotMeta)) {
-    return;
-  }
-
-  const frameAxis = getSelectedFrameAxis();
-  syncFrameControls(selectedPlotMeta, frameAxis);
-  scheduleFrameRender();
+axis.addEventListener("change", () => {
+  slider.value = 0;
+  changeFrame();
 });
-
-frameSliderElement.addEventListener("input", async () => {
-  if (!selectedPlotMeta || !currentMode) {
-    return;
-  }
-
-  if (!shouldShowFrameControls(currentMode, selectedPlotMeta)) {
-    return;
-  }
-
-  const frameAxis = getSelectedFrameAxis();
-  updateFrameLabel(getSelectedFrameIndex(), selectedPlotMeta.shape[frameAxis]);
-  scheduleFrameRender();
+slider.addEventListener("input", changeFrame);
+previous.addEventListener("click", () => {
+  slider.stepDown();
+  changeFrame();
+});
+next.addEventListener("click", () => {
+  slider.stepUp();
+  changeFrame();
 });
 
 async function initialize() {
-  if (!window.Plotly) {
-    setStatus("Plotly bundle failed to load.", true);
-    return;
-  }
-
   try {
-    await fetchJson(`${API_PREFIX}/health`);
-    await initializeTree();
-    setStatus("Viewer ready");
+    if (!window.Plotly) throw new Error("The plotting library did not load.");
+    const tree = document.createElement("ul");
+    tree.className = "tree-list";
+    byId("tree-root").append(tree);
+    const root = addTreeNode(tree, { path: "/", name: "/", node_type: "root", has_children: true });
+    const children = await root.expand();
+    const data = children.find((node) => node.path === "/Data" && node.hasChildren);
+    const datasets = data ? await data.expand() : [];
+    const thermal = datasets.find((node) => node.path === THERMAL_DATA_PATH);
+    status.textContent = "Connected";
+    status.classList.add("connected");
+    await (thermal ?? root).select();
   } catch (error) {
-    setStatus(String(error), true);
+    status.textContent = error.message;
+    status.classList.add("error");
   }
 }
 
-initialize();
+try {
+  const savedTheme = localStorage.getItem("pythermondt-viewer-theme");
+  if (savedTheme === "light" || savedTheme === "dark") themeSelect.value = savedTheme;
+} catch {
+  // The viewer still works if browser storage is unavailable.
+}
+themeSelect.addEventListener("change", () => {
+  try {
+    localStorage.setItem("pythermondt-viewer-theme", themeSelect.value);
+  } catch {
+    // Theme changes still apply to this page.
+  }
+  applyTheme();
+});
+systemTheme.addEventListener("change", () => {
+  if (themeSelect.value === "system") applyTheme();
+});
+applyTheme();
+void initialize();

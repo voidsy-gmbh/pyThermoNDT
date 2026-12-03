@@ -3,51 +3,74 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PyThermoNDT BaseViewer</title>
+    <title>PyThermoNDT | Container inspector</title>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/vendor/plotly-3.4.0.min.js" defer></script>
-    <script src="/app.js" defer></script>
+    <script src="/app.js" type="module"></script>
   </head>
   <body>
     <header class="topbar">
-      <h1>PyThermoNDT BaseViewer</h1>
-      <p id="status">Initializing...</p>
+      <div class="brand">
+        <h1>PyThermoNDT</h1>
+        <span>Container inspector</span>
+      </div>
+      <div class="topbar-controls">
+        <p id="status" role="status">Connecting…</p>
+        <label for="theme">Theme</label>
+        <select id="theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
     </header>
 
     <main class="layout">
-      <section class="panel panel-tree">
-        <h2>Hierarchy</h2>
+      <nav class="panel-tree" aria-labelledby="tree-title">
+        <h2 id="tree-title">Container</h2>
         <div id="tree-root"></div>
-      </section>
+      </nav>
 
-      <section class="panel panel-details">
-        <h2>Node Details</h2>
-        <pre id="node-json">Select a node.</pre>
+      <section class="workspace" aria-labelledby="node-path">
+        <header class="node-header">
+          <h2 id="node-path">Select a dataset</h2>
+        </header>
 
         <div id="plot-panel" class="plot-panel" hidden>
-          <h3>Dataset Plot</h3>
-          <p id="plot-info" class="plot-info"></p>
-
-          <div class="mode-controls">
-            <label for="view-mode">View mode</label>
-            <select id="view-mode"></select>
-            <span id="mode-origin" class="mode-origin"></span>
+          <div class="preview">
+            <div id="plot-container" aria-label="Dataset plot" hidden></div>
+            <div id="matrix-container" class="matrix-container" hidden></div>
+            <p id="plot-message" class="plot-message" hidden></p>
           </div>
 
           <div id="frame-controls" class="frame-controls" hidden>
-            <label for="frame-axis">Frame axis</label>
-            <select id="frame-axis"></select>
-
-            <label for="frame-slider">Frame index</label>
-            <input id="frame-slider" type="range" min="0" max="0" value="0" step="1" />
-            <span id="frame-label">0 / 0</span>
+            <label for="frame-slider">Frame <output id="frame-label" for="frame-slider"></output></label>
+            <div class="frame-navigation">
+              <button id="previous-frame" type="button" aria-label="Previous frame">‹</button>
+              <input id="frame-slider" type="range" min="0" max="0" value="0" step="1" />
+              <button id="next-frame" type="button" aria-label="Next frame">›</button>
+            </div>
+            <span id="frame-domain"></span>
           </div>
-
-          <p id="plot-message" class="plot-message"></p>
-          <div id="plot-container"></div>
-          <div id="matrix-container" class="matrix-container" hidden></div>
         </div>
+        <p id="node-message" class="node-message" role="status">Choose a dataset from the container tree.</p>
       </section>
+      <aside class="inspector" aria-labelledby="inspector-title">
+        <h2 id="inspector-title">Details</h2>
+        <p id="node-kind" class="node-kind">No selection</p>
+        <dl id="node-facts" class="node-facts" hidden></dl>
+        <details id="preview-options" class="disclosure" hidden>
+          <summary>Preview options</summary>
+          <div class="mode-controls">
+            <label for="view-mode">Display <select id="view-mode"></select></label>
+            <label for="frame-axis" id="axis-control" hidden>Frame axis <select id="frame-axis"></select></label>
+          </div>
+        </details>
+        <details id="node-details" class="disclosure" hidden>
+          <summary>Attributes</summary>
+          <dl id="node-attributes" class="node-attributes"></dl>
+        </details>
+      </aside>
     </main>
   </body>
 </html>

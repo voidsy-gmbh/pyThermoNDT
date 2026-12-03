@@ -1,15 +1,20 @@
 from collections.abc import Generator
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from matplotlib.backend_bases import CloseEvent, MouseButton, MouseEvent
 from matplotlib.colors import to_rgba
 from matplotlib.contour import QuadContourSet
 
 from pythermondt.data import ThermoContainer
 from pythermondt.data.datacontainer.visualization_ops import OverlayColorOption, VisualizationOps
 from pythermondt.readers import LocalReader
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
 
 
 @pytest.fixture(scope="module")
@@ -35,7 +40,7 @@ def _setup_matplotlib():
 @pytest.fixture(scope="function")
 def interactive_analyzer(thermo_container: ThermoContainer) -> Generator[VisualizationOps.InteractiveAnalyzer]:
     """Create an InteractiveAnalyzer instance from the test ThermoContainer."""
-    analyzer = VisualizationOps.InteractiveAnalyzer(thermo_container)
+    analyzer = thermo_container.analyse_interactive()
     yield analyzer
     analyzer.close(close_figure=True)
 
@@ -50,6 +55,13 @@ def no_defect_analyzer() -> Generator[VisualizationOps.InteractiveAnalyzer]:
     analyzer = VisualizationOps.InteractiveAnalyzer(container)
     yield analyzer
     analyzer.close(close_figure=True)
+
+
+def _send_mouse_event(ax: "Axes", name: str, x: float, y: float, *, button: MouseButton | None = None) -> None:
+    """Dispatch an event from plot coordinates, independent of the canvas size."""
+    canvas = ax.figure.canvas
+    event = MouseEvent(name, canvas, *ax.transData.transform((x, y)), button=button)
+    canvas.callbacks.process(event.name, event)
 
 
 def test_frame_number_negative(thermo_container: ThermoContainer):
@@ -352,40 +364,94 @@ def test_interactive_update_frame_noop(interactive_analyzer: VisualizationOps.In
     assert interactive_analyzer.current_frame == current
 
 
-def test_interactive_clear_points(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
-    """clear_points removes all selected points, markers, and profile lines."""
-    # Manually simulate a click by adding state directly
-    interactive_analyzer.selected_points.append((10, 10))
-    marker = interactive_analyzer.frame_ax.plot(10, 10, "x", color="red", markersize=10)[0]
-    interactive_analyzer.point_markers.append(marker)
-    line = interactive_analyzer.profile_ax.plot([0, 1], [0, 1], color="red")[0]
-    interactive_analyzer.profile_lines.append(line)
+def test_interactive_click_plots_pixel_profile(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+    """The selected pixel is marked and its values are plotted against time."""
+    analyzer = interactive_analyzer
+    frames, times = analyzer.container.get_datasets("/Data/Tdata", "/MetaData/DomainValues")
+    # Use different row and column indices to catch swapped axes.
+    x, y = 2, 1
+    _send_mouse_event(analyzer.frame_ax, "button_press_event", x + 0.25, y + 0.25, button=MouseButton.LEFT)
 
-    interactive_analyzer.clear_points(None)
+    (marker,) = analyzer.frame_ax.lines
+    np.testing.assert_array_equal(marker.get_xdata(), [x])
+    np.testing.assert_array_equal(marker.get_ydata(), [y])
+    (profile,) = analyzer.profile_ax.lines
+    np.testing.assert_array_equal(profile.get_xdata(), times.numpy())
+    np.testing.assert_array_equal(profile.get_ydata(), frames[y, x, :].numpy())
 
-    assert interactive_analyzer.selected_points == []
-    assert interactive_analyzer.point_markers == []
-    assert interactive_analyzer.profile_lines == []
-    assert marker not in interactive_analyzer.frame_ax.lines
-    assert line not in interactive_analyzer.profile_ax.lines
+
+def test_interactive_clear_points_resets_selection_limit(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+    """Clear Points removes all markers and profiles and allows a new selection."""
+    analyzer = interactive_analyzer
+    # Expose some space inside the frame axes but outside the image, as when panning.
+    analyzer.frame_ax.set_xlim(left=-2.5)
+    _send_mouse_event(analyzer.profile_ax, "button_press_event", 0.5, 0.5, button=MouseButton.LEFT)
+    _send_mouse_event(analyzer.frame_ax, "button_press_event", -1.25, 0.25, button=MouseButton.LEFT)
+    assert not analyzer.frame_ax.lines
+    assert not analyzer.profile_ax.lines
+
+    for x in range(5):
+        _send_mouse_event(analyzer.frame_ax, "button_press_event", x + 0.25, 1.25, button=MouseButton.LEFT)
+
+    assert [marker.get_xdata()[0] for marker in analyzer.frame_ax.lines] == [0, 1, 2, 3]
+    assert len(analyzer.profile_ax.lines) == 4
+
+    # Matplotlib activates the button on release after a press on the same button.
+    _send_mouse_event(analyzer.clear_button.ax, "button_press_event", 0.5, 0.5, button=MouseButton.LEFT)
+    _send_mouse_event(analyzer.clear_button.ax, "button_release_event", 0.5, 0.5, button=MouseButton.LEFT)
+    assert not analyzer.frame_ax.lines
+    assert not analyzer.profile_ax.lines
+
+    # Clearing must also reset the limit; an empty plot alone does not prove that.
+    _send_mouse_event(analyzer.frame_ax, "button_press_event", 1.25, 1.25, button=MouseButton.LEFT)
+    assert len(analyzer.frame_ax.lines) == len(analyzer.profile_ax.lines) == 1
+
+
+def test_interactive_hover_uses_current_frame(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+    """Hovering over the same pixel after moving the slider shows the new frame value."""
+    analyzer = interactive_analyzer
+    pixel_values = analyzer.container.get_dataset("/Data/Tdata")[1, 2, :]
+
+    # Keep the pointer over the same pixel to catch a stale value after a frame change.
+    for frame in (0, 2):
+        analyzer.frame_slider.set_val(frame)
+        assert not analyzer.cursor_annotation_box.get_visible()
+        _send_mouse_event(analyzer.frame_ax, "motion_notify_event", 2.1, 1.1)
+        assert analyzer.cursor_annotation_box.get_visible()
+        pixel, value_text = analyzer.cursor_annotation_text.get_text().splitlines()
+        assert pixel == "(2, 1)"
+        assert float(value_text) == pixel_values[frame].item()
+
+
+@pytest.mark.parametrize("inside_frame_axes", [False, True], ids=["other-axes", "outside-image-after-pan"])
+def test_interactive_hover_hides_outside_image(
+    interactive_analyzer: VisualizationOps.InteractiveAnalyzer, inside_frame_axes: bool
+):
+    """Do not show a stale pixel value when the pointer leaves the image."""
+    analyzer = interactive_analyzer
+    _send_mouse_event(analyzer.frame_ax, "motion_notify_event", 2.1, 1.1)
+    assert analyzer.cursor_annotation_box.get_visible()
+
+    if inside_frame_axes:
+        analyzer.frame_ax.set_xlim(left=-2.5)
+        _send_mouse_event(analyzer.frame_ax, "motion_notify_event", -1.25, 0.25)
+    else:
+        _send_mouse_event(analyzer.profile_ax, "motion_notify_event", 0.5, 0.5)
+
+    assert not analyzer.cursor_annotation_box.get_visible()
 
 
 def test_interactive_toggle_annotation_off(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
-    """Toggling Show Value off hides the cursor annotation box."""
-    # Show the annotation first so we can verify it gets hidden
-    interactive_analyzer.cursor_annotation_box.set_visible(True)
-    interactive_analyzer._last_hover_pixel = (5, 5)
+    """Show Value hides an active annotation and keeps it hidden during mouse motion."""
+    analyzer = interactive_analyzer
+    # Hover first so a disconnected checkbox callback cannot pass with an already hidden annotation.
+    _send_mouse_event(analyzer.frame_ax, "motion_notify_event", 2.1, 1.1)
+    assert analyzer.cursor_annotation_box.get_visible()
 
-    # Simulate unchecked checkbox
-    orig_get_status = interactive_analyzer.annotation_toggle.get_status
-    interactive_analyzer.annotation_toggle.get_status = lambda: [False]
-    try:
-        interactive_analyzer.toggle_annotation(None)
-    finally:
-        interactive_analyzer.annotation_toggle.get_status = orig_get_status
-
-    assert not interactive_analyzer.cursor_annotation_box.get_visible()
-    assert interactive_analyzer._last_hover_pixel is None
+    analyzer.annotation_toggle.set_active(0)
+    assert not analyzer.cursor_annotation_box.get_visible()
+    _send_mouse_event(analyzer.frame_ax, "motion_notify_event", 1.1, 0.1)
+    assert not analyzer.cursor_annotation_box.get_visible()
 
 
 def test_interactive_no_defect_skips_toggle(no_defect_analyzer: VisualizationOps.InteractiveAnalyzer):
@@ -400,20 +466,21 @@ def test_interactive_no_defect_skips_toggle(no_defect_analyzer: VisualizationOps
 # ── analyse_interactive public API flow ─────────────────────────────────────
 
 
-def test_analyse_interactive_flow(thermo_container: ThermoContainer):
-    """analyse_interactive creates an analyzer, registers it, and releases on close."""
-    analyzer = thermo_container.analyse_interactive()
-    assert analyzer is thermo_container._interactive_analyzer
-    assert not analyzer.closed
+def test_analyse_interactive_reopens_after_figure_close(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+    """A window close event ends the session and lets the container open a new one."""
+    analyzer = interactive_analyzer
+    canvas = analyzer.fig.canvas
+    # Agg does not emit a close event when the figure is closed programmatically.
+    event = CloseEvent("close_event", canvas)
+    canvas.callbacks.process(event.name, event)
+    assert analyzer.closed
 
-    # Close the analyzer — this should trigger release_interactive_analyzer
-    analyzer.close(close_figure=True)
-    assert thermo_container._interactive_analyzer is None
-
-    # Opening a new analyzer after close works
-    thermo_container.analyse_interactive(overlay_color="green")
-    assert thermo_container._interactive_analyzer is not None
-    thermo_container._interactive_analyzer.close(close_figure=True)
+    reopened = analyzer.container.analyse_interactive()
+    try:
+        assert reopened is not analyzer
+        assert not reopened.closed
+    finally:
+        reopened.close(close_figure=True)
 
 
 def test_analyse_interactive_reuses_active_analyzer(thermo_container: ThermoContainer, monkeypatch):

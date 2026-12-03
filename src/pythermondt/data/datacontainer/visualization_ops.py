@@ -35,7 +35,8 @@ class VisualizationOps(GroupOps, DatasetOps, AttributeOps):
         Raises:
             ValueError: If the frame index or overlay options are invalid.
         """
-        from ...visualization import show_frame
+        # Load Matplotlib only when a visualization method is called.
+        from ...visualization import show_frame  # pylint: disable=import-outside-toplevel
 
         show_frame(self, frame_number, option, cmap, overlay_color, overlay_alpha)
 
@@ -49,7 +50,7 @@ class VisualizationOps(GroupOps, DatasetOps, AttributeOps):
         Raises:
             ValueError: If the pixel is outside the frame.
         """
-        from ...visualization import show_pixel_profile
+        from ...visualization import show_pixel_profile  # pylint: disable=import-outside-toplevel
 
         show_pixel_profile(self, pixel_pos_x, pixel_pos_y)
 
@@ -69,6 +70,6 @@ class VisualizationOps(GroupOps, DatasetOps, AttributeOps):
         Raises:
             ValueError: If the overlay options are invalid.
         """
-        from ...visualization import analyse_interactive
+        from ...visualization import analyse_interactive  # pylint: disable=import-outside-toplevel
 
         return analyse_interactive(self, overlay_color, overlay_alpha)

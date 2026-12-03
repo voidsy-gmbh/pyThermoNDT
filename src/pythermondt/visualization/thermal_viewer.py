@@ -1,5 +1,6 @@
 """Matplotlib-based tools for interactive analysis of thermographic data."""
 
+from functools import partial
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
@@ -188,7 +189,7 @@ class InteractiveAnalyzer:  # pylint: disable=too-many-instance-attributes, too-
             self.fig.canvas.mpl_connect("button_press_event", self.on_click),
             self.fig.canvas.mpl_connect("motion_notify_event", self.on_mouse_move),
             # Matplotlib holds bound methods weakly. Let the figure keep its analyzer alive.
-            self.fig.canvas.mpl_connect("close_event", lambda event: self.on_close(event)),
+            self.fig.canvas.mpl_connect("close_event", partial(self.on_close)),
         ]
 
         # 7.) Initialize blitting for faster rendering (if possible)
@@ -437,14 +438,14 @@ def analyse_interactive(
     return analyzer
 
 
-def show_frame(
+def show_frame(  # pylint: disable=too-many-locals
     container: "VisualizationOps",
     frame_number: int,
     option: "FrameOption" = "",
     cmap: str = "plasma",
     overlay_color: "OverlayColorOption" = "red",
     overlay_alpha: float = 0.6,
-) -> None:  # pylint: disable=too-many-locals
+) -> None:
     """Visualize a specific frame from the dataset with optional ground truth visualization and color mapping.
 
     Args:

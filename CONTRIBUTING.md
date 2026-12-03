@@ -101,6 +101,7 @@ This project uses automated testing, linting, and code formatting to maintain co
 ### Running Tests
 
 Tests are written using pytest and are located in the [tests](tests/) directory.
+Use Hypothesis to test general invariants across generated inputs. Keep explicit tests for regressions and transform chains.
 
 ```bash
 # Run all tests
@@ -112,17 +113,6 @@ pytest tests/test_file.py::test_name
 # Filter tests by name
 pytest -k test_name
 ```
-
-### Property-Based Tests
-
-Use Hypothesis to test general invariants across generated inputs. Keep explicit tests for regressions and transform chains.
-
-```bash
-uv run pytest tests/transforms/test_sampling_properties.py --benchmark-skip
-```
-
-Generate small CPU tensors and create a fresh container for each example. Disable per-example deadlines for PyTorch tests
-to allow for initialization and scheduling delays. Use benchmarks for performance checks.
 
 ### Cloud Tests
 

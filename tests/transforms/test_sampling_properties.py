@@ -1,4 +1,4 @@
-"""Sampling property tests and the single-sample regression test."""
+"""Tests for sampling invariants using Hypothesis."""
 
 import pytest
 import torch
@@ -8,8 +8,6 @@ from hypothesis import strategies as st
 from pythermondt.data import ThermoContainer
 from pythermondt.data.units import hertz, second
 from pythermondt.transforms import NonUniformSampling, SelectFrameRange, SelectFrames
-
-from .utils import ThermoSequenceFactory
 
 EXCITATION_SIGNAL = "/MetaData/ExcitationSignal"
 TDATA = "/Data/Tdata"
@@ -86,7 +84,7 @@ def test_selection_preserves_alignment(
 )
 def test_linear_sampling_preserves_affine_signals(data, n_frames, height, width, step, slope, offset, tau):
     """Linear interpolation must reproduce a*t+b at every returned time."""
-    # Single-sample behavior is covered by the explicit NaN regression test.
+    # test_sampling.py covers the single-sample NaN regression.
     n_samples = data.draw(st.integers(2, n_frames), label="n_samples")
     domain = torch.arange(n_frames, dtype=torch.float64) * step
     # Distinct pixel offsets expose mixing of spatial locations during interpolation.
@@ -111,16 +109,3 @@ def test_linear_sampling_preserves_affine_signals(data, n_frames, height, width,
         result.get_dataset(TDATA), slope * sampled_domain + offset + spatial_offset, rtol=1e-12, atol=1e-12
     )
     torch.testing.assert_close(result.get_dataset(EXCITATION_SIGNAL), -2 * sampled_domain + 3, rtol=1e-12, atol=1e-12)
-
-
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="NonUniformSampling accepts n_samples=1 but returns NaNs."
-)
-def test_single_sample_is_finite(thermo_sequence: ThermoSequenceFactory) -> None:
-    """A sample count within the advertised bounds must not introduce NaNs."""
-    container = thermo_sequence(n_frames=2)
-
-    result = NonUniformSampling(1, tau=1.0, interpolate="linear")(container)
-
-    for path in (TDATA, DOMAIN_VALUES, EXCITATION_SIGNAL):
-        assert torch.isfinite(result.get_dataset(path)).all()

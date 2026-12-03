@@ -4,7 +4,14 @@ import pytest
 import torch
 
 from pythermondt.data.units import hertz
-from pythermondt.transforms import Compose, ExtractPhase, PulsePhaseThermography, SelectFrameRange, SelectFrames
+from pythermondt.transforms import (
+    Compose,
+    ExtractPhase,
+    NonUniformSampling,
+    PulsePhaseThermography,
+    SelectFrameRange,
+    SelectFrames,
+)
 
 from .utils import ThermoSequenceFactory, has_dataset
 
@@ -105,3 +112,16 @@ def test_select_frame_range_after_ppt_and_extract_phase(thermo_sequence: ThermoS
     assert result.get_dataset(TDATA).shape[-1] == n_keep
     assert result.get_dataset(DOMAIN_VALUES).shape[-1] == n_keep
     assert not has_dataset(result, EXCITATION_SIGNAL)
+
+
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="NonUniformSampling accepts n_samples=1 but returns NaNs."
+)
+def test_single_sample_is_finite(thermo_sequence: ThermoSequenceFactory) -> None:
+    """A sample count within the advertised bounds must not introduce NaNs."""
+    container = thermo_sequence(n_frames=2)
+
+    result = NonUniformSampling(1, tau=1.0, interpolate="linear")(container)
+
+    for path in (TDATA, DOMAIN_VALUES, EXCITATION_SIGNAL):
+        assert torch.isfinite(result.get_dataset(path)).all()

@@ -105,7 +105,14 @@ def test_linear_sampling_preserves_affine_signals(
     offset: int,
     tau: float,
 ) -> None:
-    """Linear interpolation must reproduce a*t+b at every returned time."""
+    """Check that linear interpolation preserves straight-line signals.
+
+    The thermal data and excitation signal each follow a line a*t+b. For example,
+    a signal defined by 2*t+1 has values 3 and 5 at t=1 and t=2. Linear interpolation
+    at t=1.5 must give 4, the same as evaluating the line directly.
+
+    Evaluate each input line at the returned sample times to check the output values.
+    """
     # test_sampling.py covers the single-sample NaN regression.
     n_samples = data.draw(st.integers(2, n_frames), label="n_samples")
     domain = torch.arange(n_frames, dtype=torch.float64) * step

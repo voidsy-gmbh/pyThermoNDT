@@ -43,7 +43,7 @@ def _setup_matplotlib():
 @pytest.fixture(scope="function")
 def interactive_analyzer(thermo_container: ThermoContainer) -> Generator[InteractiveAnalyzer]:
     """Create an InteractiveAnalyzer instance from the test ThermoContainer."""
-    analyzer = thermo_container.analyse_interactive()
+    analyzer = analyse_interactive(thermo_container)
     yield analyzer
     analyzer.close(close_figure=True)
 
@@ -70,14 +70,14 @@ def _send_mouse_event(ax: "Axes", name: str, x: float, y: float, *, button: Mous
 def test_frame_number_negative(thermo_container: ThermoContainer):
     """Negative frame number raises ValueError."""
     with pytest.raises(ValueError, match=r"Frame -1 out of range \[0, \d+\)"):
-        thermo_container.show_frame(-1)
+        show_frame(thermo_container, -1)
 
 
 def test_frame_number_out_of_range(thermo_container: ThermoContainer):
     """Frame number >= total frames raises ValueError."""
     total = thermo_container.get_dataset("/Data/Tdata").shape[2]
     with pytest.raises(ValueError, match=rf"Frame {total} out of range \[0, {total}\)"):
-        thermo_container.show_frame(total)
+        show_frame(thermo_container, total)
 
 
 @pytest.mark.parametrize("frame", [0, "last"])
@@ -87,42 +87,38 @@ def test_frame_number_valid(thermo_container: ThermoContainer, frame):
         fn = frame
     else:
         fn = thermo_container.get_dataset("/Data/Tdata").shape[2] - 1
-    thermo_container.show_frame(fn)
+    show_frame(thermo_container, fn)
 
 
 @pytest.mark.parametrize("alpha", [-0.1, 1.1, -0.5, 1.5])
 def test_alpha_out_of_range(thermo_container: ThermoContainer, alpha):
     """Overlay alpha outside [0, 1] raises ValueError."""
     with pytest.raises(ValueError, match=r"Overlay alpha must be in the range \[0, 1\], got"):
-        thermo_container.show_frame(0, option="OverlayGroundTruth", overlay_alpha=alpha)
+        show_frame(thermo_container, 0, option="OverlayGroundTruth", overlay_alpha=alpha)
 
 
 @pytest.mark.parametrize("alpha", [0.0, 1.0, 0.6])
 def test_alpha_valid(thermo_container: ThermoContainer, alpha):
     """Overlay alpha within [0, 1] does not raise."""
-    thermo_container.show_frame(0, option="OverlayGroundTruth", overlay_alpha=alpha)
+    show_frame(thermo_container, 0, option="OverlayGroundTruth", overlay_alpha=alpha)
 
 
 @pytest.mark.parametrize("color", ["purple", "yellow", "cyan", ""])
 def test_overlay_color_invalid(thermo_container: ThermoContainer, color):
     """Unsupported overlay color raises ValueError."""
     with pytest.raises(ValueError, match=r"Invalid overlay_color"):
-        thermo_container.show_frame(0, option="OverlayGroundTruth", overlay_color=color)
+        show_frame(thermo_container, 0, option="OverlayGroundTruth", overlay_color=color)
 
 
 @pytest.mark.parametrize("color", ["red", "green", "blue"])
 def test_overlay_color_valid(thermo_container: ThermoContainer, color):
     """Valid overlay colors do not raise."""
-    thermo_container.show_frame(0, option="OverlayGroundTruth", overlay_color=color)
+    show_frame(thermo_container, 0, option="OverlayGroundTruth", overlay_color=color)
 
 
-@pytest.mark.parametrize("from_module", [False, True])
-def test_default_mode_figure(thermo_container: ThermoContainer, from_module: bool):
+def test_default_mode_figure(thermo_container: ThermoContainer):
     """Default mode creates figure with correct size, title, and colorbar."""
-    if from_module:
-        show_frame(thermo_container, 0)
-    else:
-        thermo_container.show_frame(0)
+    show_frame(thermo_container, 0)
 
     fig = plt.gcf()
     assert fig.get_size_inches() == pytest.approx((7, 6))
@@ -133,7 +129,7 @@ def test_default_mode_figure(thermo_container: ThermoContainer, from_module: boo
 
 def test_show_ground_truth_figure(thermo_container: ThermoContainer):
     """ShowGroundTruth mode creates two subplots with correct titles."""
-    thermo_container.show_frame(0, option="ShowGroundTruth")
+    show_frame(thermo_container, 0, option="ShowGroundTruth")
 
     fig = plt.gcf()
     assert fig.get_size_inches() == pytest.approx((11, 5.5))
@@ -144,7 +140,7 @@ def test_show_ground_truth_figure(thermo_container: ThermoContainer):
 
 def test_overlay_mode_figure(thermo_container: ThermoContainer):
     """OverlayGroundTruth mode creates figure with colorbar."""
-    thermo_container.show_frame(0, option="OverlayGroundTruth")
+    show_frame(thermo_container, 0, option="OverlayGroundTruth")
 
     fig = plt.gcf()
     assert fig.get_size_inches() == pytest.approx((7, 6))
@@ -155,7 +151,7 @@ def test_overlay_mode_figure(thermo_container: ThermoContainer):
 @pytest.mark.parametrize("color", ["red", "green", "blue"])
 def test_overlay_rgba_channel(thermo_container: ThermoContainer, color):
     """Each overlay color activates the correct RGBA channel."""
-    thermo_container.show_frame(0, option="OverlayGroundTruth", overlay_color=color)
+    show_frame(thermo_container, 0, option="OverlayGroundTruth", overlay_color=color)
 
     fig = plt.gcf()
     ax = fig.axes[0]
@@ -188,7 +184,7 @@ def test_overlay_contour_color(thermo_container: ThermoContainer, color):
     expected_r, expected_g, expected_b, _ = to_rgba(color)
     expected_contour = (expected_r * 0.6, expected_g * 0.6, expected_b * 0.6)
 
-    thermo_container.show_frame(0, option="OverlayGroundTruth", overlay_color=color)
+    show_frame(thermo_container, 0, option="OverlayGroundTruth", overlay_color=color)
 
     fig = plt.gcf()
     ax = fig.axes[0]
@@ -211,13 +207,13 @@ def test_overlay_contour_color(thermo_container: ThermoContainer, color):
 def test_coordinate_negative_x(thermo_container: ThermoContainer):
     """Negative X coordinate raises ValueError."""
     with pytest.raises(ValueError, match=r"Pixel \(-1, 0\) out of bounds"):
-        thermo_container.show_pixel_profile(-1, 0)
+        show_pixel_profile(thermo_container, -1, 0)
 
 
 def test_coordinate_negative_y(thermo_container: ThermoContainer):
     """Negative Y coordinate raises ValueError."""
     with pytest.raises(ValueError, match=r"Pixel \(0, -1\) out of bounds"):
-        thermo_container.show_pixel_profile(0, -1)
+        show_pixel_profile(thermo_container, 0, -1)
 
 
 def test_coordinate_out_of_range(thermo_container: ThermoContainer):
@@ -225,17 +221,13 @@ def test_coordinate_out_of_range(thermo_container: ThermoContainer):
     data = thermo_container.get_dataset("/Data/Tdata")
     width, height = data.shape[1], data.shape[0]
     with pytest.raises(ValueError, match=rf"Pixel \({width}, {height}\) out of bounds"):
-        thermo_container.show_pixel_profile(width, height)
+        show_pixel_profile(thermo_container, width, height)
 
 
 @pytest.mark.parametrize("x, y", [(0, 0), (50, 50)])
-@pytest.mark.parametrize("from_module", [False, True])
-def test_coordinate_valid(thermo_container: ThermoContainer, x, y, from_module: bool):
+def test_coordinate_valid(thermo_container: ThermoContainer, x, y):
     """Plot the selected pixel along the container's domain axis."""
-    if from_module:
-        show_pixel_profile(thermo_container, x, y)
-    else:
-        thermo_container.show_pixel_profile(x, y)
+    show_pixel_profile(thermo_container, x, y)
 
     (line,) = plt.gca().get_lines()
     np.testing.assert_array_equal(line.get_xdata(), thermo_container.get_dataset("/MetaData/DomainValues").numpy())
@@ -488,7 +480,7 @@ def test_analyse_interactive_reopens_after_figure_close(interactive_analyzer: In
     canvas.callbacks.process(event.name, event)
     assert analyzer.closed
 
-    reopened = analyzer.container.analyse_interactive()
+    reopened = analyse_interactive(analyzer.container)
     try:
         assert reopened is not analyzer
         assert not reopened.closed
@@ -503,7 +495,7 @@ def test_analyse_interactive_reuses_active_analyzer(thermo_container: ThermoCont
 
     analyzer_ref = ref(analyse_interactive(thermo_container))
     gc.collect()
-    second = thermo_container.analyse_interactive()
+    second = analyse_interactive(thermo_container)
 
     assert second is analyzer_ref()
     assert not second.closed
@@ -514,11 +506,11 @@ def test_analyse_interactive_reuses_active_analyzer(thermo_container: ThermoCont
 
 def test_analyse_interactive_rebuilds_after_stale_figure(thermo_container: ThermoContainer, monkeypatch):
     """A cached analyzer whose figure no longer exists is closed and replaced by a fresh one."""
-    first = thermo_container.analyse_interactive()
+    first = analyse_interactive(thermo_container)
     # Simulate the figure disappearing without the close-event cleanup running
     monkeypatch.setattr("matplotlib.pyplot.fignum_exists", lambda number: False)
 
-    second = thermo_container.analyse_interactive()
+    second = analyse_interactive(thermo_container)
 
     assert second is not first
     assert first.closed
@@ -528,11 +520,11 @@ def test_analyse_interactive_rebuilds_after_stale_figure(thermo_container: Therm
 
 def test_analyse_interactive_updates_existing_overlay_options(thermo_container: ThermoContainer):
     """Overlay options can change without replacing the active analyzer figure."""
-    analyzer = thermo_container.analyse_interactive()
+    analyzer = analyse_interactive(thermo_container)
     analyzer.groundtruth_toggle.set_active(0)
     first_overlay = analyzer._overlay_img
 
-    reused = thermo_container.analyse_interactive(overlay_color="green", overlay_alpha=0.4)
+    reused = analyse_interactive(thermo_container, overlay_color="green", overlay_alpha=0.4)
 
     assert reused is analyzer
     assert analyzer._overlay_color == "green"

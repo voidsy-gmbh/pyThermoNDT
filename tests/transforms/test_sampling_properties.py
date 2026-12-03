@@ -1,4 +1,8 @@
-"""Tests for sampling invariants using Hypothesis."""
+"""Tests for sampling invariants using Hypothesis.
+
+Create a fresh container in each example because sampling transforms modify it in place.
+Pytest runs function-scoped fixtures once per test case, not once per Hypothesis example.
+"""
 
 import pytest
 import torch

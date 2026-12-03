@@ -1,4 +1,5 @@
 import pickle
+from collections import UserDict
 from collections.abc import Callable, Iterator
 from typing import Any
 from unittest.mock import Mock
@@ -198,6 +199,17 @@ def test_mixed_numpy_attribute_types(
     assert differences[0].startswith(f"Attribute type/value mismatch at {attribute_path}: ")
     assert not containers_equal(left, right)
     assert left != right
+
+
+def test_container_diff_propagates_equality_error_for_unsupported_mapping(
+    container_pair: tuple[DataContainer, DataContainer],
+):
+    """Surface ambiguous equality from mappings other than dict."""
+    for container in container_pair:
+        container.add_attribute("/MetaData", "calibration", {"parameters": UserDict(gain=np.array([1, 2]))})
+
+    with pytest.raises(ValueError, match=r"truth value of an array.*ambiguous"):
+        list(container_diff(*container_pair))
 
 
 @pytest.mark.parametrize("ignore_attribute_nan_inequality", [False, True])

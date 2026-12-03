@@ -69,6 +69,14 @@ def test_load_parser_plugins(caplog):
     assert caught[0].lineno > 0
 
 
+def test_get_builtin_parsers_skips_plugin_discovery():
+    """Listing built-in parsers does not load third-party entry points."""
+    with patch.object(parsers, "entry_points") as entry_points:
+        assert parsers.get_builtin_parsers() == (HDF5Parser, SimulationParser, EdevisParser)
+
+    entry_points.assert_not_called()
+
+
 def test_get_all_parsers():
     """Test registry includes built-in parsers plus successfully loaded plugins."""
 

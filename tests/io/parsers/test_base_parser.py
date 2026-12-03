@@ -3,7 +3,14 @@ import io
 import pytest
 
 from pythermondt.data import DataContainer
-from pythermondt.io.parsers import BaseParser
+from pythermondt.io.parsers import BaseParser, get_builtin_parsers
+
+
+@pytest.mark.parametrize("parser_cls", get_builtin_parsers(), ids=lambda cls: cls.__name__)
+def test_concrete_parser_is_static(parser_cls: type[BaseParser]):
+    """Built-in parsers reject instantiation."""
+    with pytest.raises(TypeError, match="should not be instantiated"):
+        parser_cls()
 
 
 def test_init_subclass_validation():

@@ -31,9 +31,18 @@ DOMAIN_VALUES = "/MetaData/DomainValues"
     step=st.sampled_from([0.001, 0.01, 0.1, 1.0, 10.0]),
 )
 def test_selection_preserves_alignment(
-    data, n_frames, height, width, origin, step, time_domain, with_excitation, select_range
-):
+    data: st.DataObject,
+    n_frames: int,
+    height: int,
+    width: int,
+    origin: int,
+    step: float,
+    time_domain: bool,
+    with_excitation: bool,
+    select_range: bool,
+) -> None:
     """Selection preserves frame identity and resets only the time origin."""
+    transform: SelectFrameRange | SelectFrames
     # Draw bounds from the generated frame count so every selection is valid and non-empty.
     if select_range:
         start = data.draw(st.integers(0, n_frames - 1), label="start")
@@ -86,7 +95,16 @@ def test_selection_preserves_alignment(
     offset=st.integers(-100, 100),
     tau=st.sampled_from([0.01, 0.1, 1.0, 10.0]),
 )
-def test_linear_sampling_preserves_affine_signals(data, n_frames, height, width, step, slope, offset, tau):
+def test_linear_sampling_preserves_affine_signals(
+    data: st.DataObject,
+    n_frames: int,
+    height: int,
+    width: int,
+    step: float,
+    slope: int,
+    offset: int,
+    tau: float,
+) -> None:
     """Linear interpolation must reproduce a*t+b at every returned time."""
     # test_sampling.py covers the single-sample NaN regression.
     n_samples = data.draw(st.integers(2, n_frames), label="n_samples")

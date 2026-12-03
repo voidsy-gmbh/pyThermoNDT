@@ -55,3 +55,23 @@ def test_cumulative_progress_preserves_count_when_total_arrives_later(monkeypatc
         assert output.getvalue().endswith("4/12")
         bar.cumulative_callback(12, 12)
         assert output.getvalue().endswith("12/12")
+
+
+def test_incremental_progress_without_total(monkeypatch: pytest.MonkeyPatch):
+    """Byte increments report their running sum even when no total is available."""
+    monkeypatch.setattr(progress, "tqdm", std.tqdm)
+    output = StringIO()
+    with progress.TqdmCallback(
+        total=None,
+        desc="Downloading",
+        delay=0,
+        file=output,
+        mininterval=0,
+        unit_scale=False,
+        bar_format="{n_fmt} {unit}",
+    ) as bar:
+        assert output.getvalue() == ""
+        bar.callback(4)
+        assert output.getvalue().endswith("4 B")
+        bar.callback(8)
+        assert output.getvalue().endswith("12 B")

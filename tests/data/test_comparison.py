@@ -296,6 +296,7 @@ def test_report_details_and_silent_output(container_pair: tuple[DataContainer, D
     report = "\n".join(differences)
     assert "/MetaData['config']['values'][1]: 2 vs 3" in report
     assert "Attribute missing in container1 at /MetaData['config']['values'][2]: 4" in report
+    assert "Attribute missing in container2 at /MetaData['config']['values'][2]: 4" in list(container_diff(right, left))
     assert "Attribute missing in container2 at /MetaData['config']['removed']: 'cold'" in report
     assert "Attribute missing in container1 at /MetaData['config']['added']: 'hot'" in report
     assert "/MetaData['config']['unit'].name: 'kelvin' vs 'celsius'" in report

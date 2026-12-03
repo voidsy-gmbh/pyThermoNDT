@@ -1,6 +1,8 @@
+import gc
 from collections.abc import Generator
 from typing import TYPE_CHECKING
 from unittest.mock import patch
+from weakref import ref
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -10,8 +12,9 @@ from matplotlib.colors import to_rgba
 from matplotlib.contour import QuadContourSet
 
 from pythermondt.data import ThermoContainer
-from pythermondt.data.datacontainer.visualization_ops import OverlayColorOption, VisualizationOps
+from pythermondt.data.datacontainer.visualization_ops import OverlayColorOption
 from pythermondt.readers import LocalReader
+from pythermondt.visualization import InteractiveAnalyzer, analyse_interactive, show_frame, show_pixel_profile
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -38,7 +41,7 @@ def _setup_matplotlib():
 
 
 @pytest.fixture(scope="function")
-def interactive_analyzer(thermo_container: ThermoContainer) -> Generator[VisualizationOps.InteractiveAnalyzer]:
+def interactive_analyzer(thermo_container: ThermoContainer) -> Generator[InteractiveAnalyzer]:
     """Create an InteractiveAnalyzer instance from the test ThermoContainer."""
     analyzer = thermo_container.analyse_interactive()
     yield analyzer
@@ -46,13 +49,13 @@ def interactive_analyzer(thermo_container: ThermoContainer) -> Generator[Visuali
 
 
 @pytest.fixture(scope="function")
-def no_defect_analyzer() -> Generator[VisualizationOps.InteractiveAnalyzer]:
+def no_defect_analyzer() -> Generator[InteractiveAnalyzer]:
     """InteractiveAnalyzer backed by a container with no defect pixels."""
     container = ThermoContainer()
     container.update_dataset("/Data/Tdata", np.zeros((5, 5, 3)))
     container.update_dataset("/MetaData/DomainValues", np.arange(3, dtype=np.float64))
     # DefectMask is empty → groundtruth remains None
-    analyzer = VisualizationOps.InteractiveAnalyzer(container)
+    analyzer = InteractiveAnalyzer(container)
     yield analyzer
     analyzer.close(close_figure=True)
 
@@ -113,9 +116,13 @@ def test_overlay_color_valid(thermo_container: ThermoContainer, color):
     thermo_container.show_frame(0, option="OverlayGroundTruth", overlay_color=color)
 
 
-def test_default_mode_figure(thermo_container: ThermoContainer):
+@pytest.mark.parametrize("from_module", [False, True])
+def test_default_mode_figure(thermo_container: ThermoContainer, from_module: bool):
     """Default mode creates figure with correct size, title, and colorbar."""
-    thermo_container.show_frame(0)
+    if from_module:
+        show_frame(thermo_container, 0)
+    else:
+        thermo_container.show_frame(0)
 
     fig = plt.gcf()
     assert fig.get_size_inches() == pytest.approx((7, 6))
@@ -222,15 +229,23 @@ def test_coordinate_out_of_range(thermo_container: ThermoContainer):
 
 
 @pytest.mark.parametrize("x, y", [(0, 0), (50, 50)])
-def test_coordinate_valid(thermo_container: ThermoContainer, x, y):
-    """Valid coordinates do not raise."""
-    thermo_container.show_pixel_profile(x, y)
+@pytest.mark.parametrize("from_module", [False, True])
+def test_coordinate_valid(thermo_container: ThermoContainer, x, y, from_module: bool):
+    """Plot the selected pixel along the container's domain axis."""
+    if from_module:
+        show_pixel_profile(thermo_container, x, y)
+    else:
+        thermo_container.show_pixel_profile(x, y)
+
+    (line,) = plt.gca().get_lines()
+    np.testing.assert_array_equal(line.get_xdata(), thermo_container.get_dataset("/MetaData/DomainValues").numpy())
+    np.testing.assert_array_equal(line.get_ydata(), thermo_container.get_dataset("/Data/Tdata")[y, x, :].numpy())
 
 
 # ============================================================================
 # Test InteractiveAnalyzer
 # ============================================================================
-def test_interactive_groundtruth_toggle_on_adds_overlay(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_groundtruth_toggle_on_adds_overlay(interactive_analyzer: InteractiveAnalyzer):
     """Toggling Show GT on adds an RGBA overlay image and contour to the frame axes."""
     assert interactive_analyzer.groundtruth is not None, "Test fixture must have defect pixels"
     assert interactive_analyzer._overlay_img is None
@@ -258,7 +273,7 @@ def test_interactive_groundtruth_toggle_on_adds_overlay(interactive_analyzer: Vi
     assert len(contours) >= 1, "Expected at least 1 contour on frame axes"
 
 
-def test_interactive_groundtruth_toggle_off_removes_overlay(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_groundtruth_toggle_off_removes_overlay(interactive_analyzer: InteractiveAnalyzer):
     """Toggling Show GT off removes the overlay image and contour."""
     # First toggle on
     interactive_analyzer.groundtruth_toggle.set_active(0)
@@ -271,7 +286,7 @@ def test_interactive_groundtruth_toggle_off_removes_overlay(interactive_analyzer
     assert interactive_analyzer._overlay_contour is None, "Contour should be removed after toggle off"
 
 
-def test_interactive_groundtruth_persists_across_frames(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_groundtruth_persists_across_frames(interactive_analyzer: InteractiveAnalyzer):
     """Ground truth overlay persists when navigating to a different frame."""
     # Toggle overlay on
     interactive_analyzer.groundtruth_toggle.set_active(0)
@@ -300,7 +315,7 @@ def test_interactive_overlay_color_configuration(
     thermo_container: ThermoContainer, color: OverlayColorOption, expected_channel: int
 ):
     """Each overlay color activates the correct RGBA channel in the overlay."""
-    analyzer = VisualizationOps.InteractiveAnalyzer(thermo_container, overlay_color=color)
+    analyzer = InteractiveAnalyzer(thermo_container, overlay_color=color)
     assert analyzer._overlay_color == color
 
     # Toggle on
@@ -326,45 +341,45 @@ def test_interactive_overlay_color_configuration(
 def test_interactive_invalid_overlay_color_raises(thermo_container: ThermoContainer):
     """Invalid overlay_color passed to InteractiveAnalyzer raises ValueError."""
     with pytest.raises(ValueError, match=r"Invalid overlay_color"):
-        VisualizationOps.InteractiveAnalyzer(thermo_container, overlay_color="purple")  # type: ignore
+        InteractiveAnalyzer(thermo_container, overlay_color="purple")  # type: ignore
 
 
 @pytest.mark.parametrize("alpha", [-0.1, 1.1, -0.5, 1.5])
 def test_interactive_alpha_out_of_range(thermo_container: ThermoContainer, alpha: float):
     """Invalid overlay_alpha passed to InteractiveAnalyzer raises ValueError."""
     with pytest.raises(ValueError, match=r"Overlay alpha must be in the range \[0, 1\], got"):
-        VisualizationOps.InteractiveAnalyzer(thermo_container, overlay_alpha=alpha)
+        InteractiveAnalyzer(thermo_container, overlay_alpha=alpha)
 
 
 @pytest.mark.parametrize("alpha", [0.0, 1.0, 0.6])
 def test_interactive_alpha_valid(thermo_container: ThermoContainer, alpha: float):
     """Valid overlay_alpha within [0, 1] is stored and does not raise."""
-    analyzer = VisualizationOps.InteractiveAnalyzer(thermo_container, overlay_alpha=alpha)
+    analyzer = InteractiveAnalyzer(thermo_container, overlay_alpha=alpha)
     assert analyzer._overlay_alpha == alpha
     analyzer.close(close_figure=True)
 
 
-def test_interactive_close_double_call_no_error(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_close_double_call_no_error(interactive_analyzer: InteractiveAnalyzer):
     """Closing an already-closed analyzer is a no-op."""
     interactive_analyzer.close(close_figure=False)
     interactive_analyzer.close(close_figure=False)  # Should not raise
 
 
-def test_interactive_closed_property_after_close(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_closed_property_after_close(interactive_analyzer: InteractiveAnalyzer):
     """Closed returns True after close()."""
     assert not interactive_analyzer.closed
     interactive_analyzer.close(close_figure=False)
     assert interactive_analyzer.closed
 
 
-def test_interactive_update_frame_noop(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_update_frame_noop(interactive_analyzer: InteractiveAnalyzer):
     """update_frame with the current frame value is a no-op."""
     current = interactive_analyzer.current_frame
     interactive_analyzer.update_frame(float(current))
     assert interactive_analyzer.current_frame == current
 
 
-def test_interactive_click_plots_pixel_profile(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_click_plots_pixel_profile(interactive_analyzer: InteractiveAnalyzer):
     """The selected pixel is marked and its values are plotted against time."""
     analyzer = interactive_analyzer
     frames, times = analyzer.container.get_datasets("/Data/Tdata", "/MetaData/DomainValues")
@@ -380,7 +395,7 @@ def test_interactive_click_plots_pixel_profile(interactive_analyzer: Visualizati
     np.testing.assert_array_equal(profile.get_ydata(), frames[y, x, :].numpy())
 
 
-def test_interactive_clear_points_resets_selection_limit(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_clear_points_resets_selection_limit(interactive_analyzer: InteractiveAnalyzer):
     """Clear Points removes all markers and profiles and allows a new selection."""
     analyzer = interactive_analyzer
     # Expose some space inside the frame axes but outside the image, as when panning.
@@ -407,7 +422,7 @@ def test_interactive_clear_points_resets_selection_limit(interactive_analyzer: V
     assert len(analyzer.frame_ax.lines) == len(analyzer.profile_ax.lines) == 1
 
 
-def test_interactive_hover_uses_current_frame(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_hover_uses_current_frame(interactive_analyzer: InteractiveAnalyzer):
     """Hovering over the same pixel after moving the slider shows the new frame value."""
     analyzer = interactive_analyzer
     pixel_values = analyzer.container.get_dataset("/Data/Tdata")[1, 2, :]
@@ -424,9 +439,7 @@ def test_interactive_hover_uses_current_frame(interactive_analyzer: Visualizatio
 
 
 @pytest.mark.parametrize("inside_frame_axes", [False, True], ids=["other-axes", "outside-image-after-pan"])
-def test_interactive_hover_hides_outside_image(
-    interactive_analyzer: VisualizationOps.InteractiveAnalyzer, inside_frame_axes: bool
-):
+def test_interactive_hover_hides_outside_image(interactive_analyzer: InteractiveAnalyzer, inside_frame_axes: bool):
     """Do not show a stale pixel value when the pointer leaves the image."""
     analyzer = interactive_analyzer
     _send_mouse_event(analyzer.frame_ax, "motion_notify_event", 2.1, 1.1)
@@ -441,7 +454,7 @@ def test_interactive_hover_hides_outside_image(
     assert not analyzer.cursor_annotation_box.get_visible()
 
 
-def test_interactive_toggle_annotation_off(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_toggle_annotation_off(interactive_analyzer: InteractiveAnalyzer):
     """Show Value hides an active annotation and keeps it hidden during mouse motion."""
     analyzer = interactive_analyzer
     # Hover first so a disconnected checkbox callback cannot pass with an already hidden annotation.
@@ -454,7 +467,7 @@ def test_interactive_toggle_annotation_off(interactive_analyzer: VisualizationOp
     assert not analyzer.cursor_annotation_box.get_visible()
 
 
-def test_interactive_no_defect_skips_toggle(no_defect_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_interactive_no_defect_skips_toggle(no_defect_analyzer: InteractiveAnalyzer):
     """When no defect pixels exist, the Show GT checkbox is not created."""
     assert no_defect_analyzer.groundtruth is None
     assert not hasattr(no_defect_analyzer, "groundtruth_toggle")
@@ -466,7 +479,7 @@ def test_interactive_no_defect_skips_toggle(no_defect_analyzer: VisualizationOps
 # ── analyse_interactive public API flow ─────────────────────────────────────
 
 
-def test_analyse_interactive_reopens_after_figure_close(interactive_analyzer: VisualizationOps.InteractiveAnalyzer):
+def test_analyse_interactive_reopens_after_figure_close(interactive_analyzer: InteractiveAnalyzer):
     """A window close event ends the session and lets the container open a new one."""
     analyzer = interactive_analyzer
     canvas = analyzer.fig.canvas
@@ -488,21 +501,20 @@ def test_analyse_interactive_reuses_active_analyzer(thermo_container: ThermoCont
     show_calls = []
     monkeypatch.setattr("matplotlib.pyplot.show", lambda *args, **kwargs: show_calls.append((args, kwargs)))
 
-    first = thermo_container.analyse_interactive()
+    analyzer_ref = ref(analyse_interactive(thermo_container))
+    gc.collect()
     second = thermo_container.analyse_interactive()
 
-    assert second is first
-    assert thermo_container._interactive_analyzer is first
+    assert second is analyzer_ref()
     assert not second.closed
     assert len(show_calls) == 1
 
-    first.close(close_figure=True)
+    second.close(close_figure=True)
 
 
 def test_analyse_interactive_rebuilds_after_stale_figure(thermo_container: ThermoContainer, monkeypatch):
     """A cached analyzer whose figure no longer exists is closed and replaced by a fresh one."""
     first = thermo_container.analyse_interactive()
-    assert thermo_container._interactive_analyzer is first
     # Simulate the figure disappearing without the close-event cleanup running
     monkeypatch.setattr("matplotlib.pyplot.fignum_exists", lambda number: False)
 
@@ -510,7 +522,7 @@ def test_analyse_interactive_rebuilds_after_stale_figure(thermo_container: Therm
 
     assert second is not first
     assert first.closed
-    assert thermo_container._interactive_analyzer is second
+    assert not second.closed
     second.close(close_figure=True)
 
 

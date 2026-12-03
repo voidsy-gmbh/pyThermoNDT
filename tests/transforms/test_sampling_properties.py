@@ -6,7 +6,7 @@ Pytest runs function-scoped fixtures once per test case, not once per Hypothesis
 
 import pytest
 import torch
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from pythermondt.data import ThermoContainer
@@ -131,3 +131,34 @@ def test_linear_sampling_preserves_affine_signals(
         result.get_dataset(TDATA), slope * sampled_domain + offset + spatial_offset, rtol=1e-12, atol=1e-12
     )
     torch.testing.assert_close(result.get_dataset(EXCITATION_SIGNAL), -2 * sampled_domain + 3, rtol=1e-12, atol=1e-12)
+
+
+@settings(max_examples=50, deadline=None)
+@given(
+    n_frames=st.integers(3, 64),
+    step=st.sampled_from([0.001, 0.01, 0.1, 1.0]),
+    tau=st.sampled_from([0.01, 0.1, 1.0, 10.0]),
+)
+@example(n_frames=5, step=1.0, tau=1.0)
+def test_linear_sampling_uses_neighboring_frames(n_frames: int, step: float, tau: float) -> None:
+    """Check that linear interpolation uses the two frames around each sample time.
+
+    A straight-line signal gives the same answer even with the wrong pair of frames.
+    For a synthetic thermal signal t², interpolation at t=1.5 between frames at
+    t=1 and t=2 gives 2.5, while using t=0 and t=1 gives 1.5.
+
+    In general, if a sample is a fraction f of the way from one frame to the next,
+    the line between those frames lies step² * f * (1 - f) above t².
+    """
+    domain = torch.arange(n_frames, dtype=torch.float64) * step
+    thermal = domain.square().reshape(1, 1, n_frames)
+    container = ThermoContainer()
+    container.update_datasets((TDATA, thermal), (DOMAIN_VALUES, domain), (EXCITATION_SIGNAL, torch.zeros_like(domain)))
+
+    # Three output samples include an interior time; the explicit example places it between frames.
+    result = NonUniformSampling(3, tau=tau, interpolate="linear")(container)
+
+    sampled_times = result.get_dataset(DOMAIN_VALUES)
+    frame_fraction = (sampled_times / step).frac()
+    expected_thermal = sampled_times.square() + step**2 * frame_fraction * (1 - frame_fraction)
+    torch.testing.assert_close(result.get_dataset(TDATA)[0, 0], expected_thermal, rtol=1e-12, atol=1e-12)

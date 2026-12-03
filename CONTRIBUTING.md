@@ -101,6 +101,7 @@ This project uses automated testing, linting, and code formatting to maintain co
 ### Running Tests
 
 Tests are written using pytest and are located in the [tests](tests/) directory.
+Use Hypothesis to test general invariants across generated inputs. Keep explicit tests for regressions and transform chains.
 
 ```bash
 # Run all tests

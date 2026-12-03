@@ -20,10 +20,6 @@ class BaseParser(Protocol):
     def __init_subclass__(cls, **kwargs) -> None:
         super().__init_subclass__(**kwargs)
 
-        # Skip validation for ParserBase itself
-        if cls.__name__ == "ParserBase":
-            return
-
         # Check if supported_extensions is defined and not empty
         if (
             not hasattr(cls, "supported_extensions")

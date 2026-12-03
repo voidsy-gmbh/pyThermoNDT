@@ -17,6 +17,7 @@ from torch.utils.data import DataLoader
 from pythermondt import LocalReader, S3Reader
 from pythermondt import transforms as T
 from pythermondt.dataset import ThermoDataset, container_collate, derive
+from pythermondt.visualization import analyse_interactive, show_frame
 
 # Load data from different sources
 local_reader = LocalReader("./examples/example_data/**/*.hdf5", recursive=True)
@@ -36,8 +37,8 @@ container = local_reader[0]
 processed = transform(container)
 
 # 2.) Analyse processed data
-processed.show_frame(frame_number=10)
-processed.analyse_interactive()
+show_frame(processed, frame_number=10)
+analyse_interactive(processed)
 
 # 3.) Combine sources in a dataset for training workflows
 dataset = ThermoDataset([local_reader, s3_reader], transform=transform)

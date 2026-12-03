@@ -207,7 +207,7 @@ def test_viewer_serves_static_assets(viewer_container):
         with urlopen(f"{viewer.url}/api.js", timeout=3) as api_response:
             assert "javascript" in api_response.headers["Content-Type"]
 
-        with urlopen(f"{viewer.url}/vendor/plotly-3.4.0.min.js", timeout=3) as script_response:
+        with urlopen(f"{viewer.url}/vendor/plotly-cartesian-3.4.0.min.js", timeout=3) as script_response:
             script_status = script_response.status
             script_content_type = script_response.headers["Content-Type"]
             script_head = script_response.read(128).decode("utf-8", errors="ignore")

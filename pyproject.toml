@@ -5,8 +5,12 @@ description = "A Python package for manipulating thermographic data in Non-Destr
 readme = "README.md"
 keywords = ["Active Thermography", "Data Analysis", "Machine Learning", "NDT", "Python"]
 authors = [{name = "Julian Grimm", email = "julian.grimm@fh-wels.at"}]
-license = "Apache-2.0"
-license-files = ["LICENSE"]
+license = "Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib"
+license-files = [
+    "LICENSE",
+    "src/pythermondt/visualization/static/vendor/plotly-LICENSE.txt",
+    "src/pythermondt/visualization/static/vendor/plotly-THIRD-PARTY-NOTICES.txt",
+]
 requires-python = ">=3.12, <3.15"
 
 classifiers = [

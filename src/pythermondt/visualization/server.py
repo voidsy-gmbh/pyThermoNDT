@@ -156,7 +156,9 @@ class ViewerServer:
                     "/app.js",
                     "/api.js",
                     "/styles.css",
-                    "/vendor/plotly-3.4.0.min.js",
+                    "/vendor/plotly-cartesian-3.4.0.min.js",
+                    "/vendor/plotly-LICENSE.txt",
+                    "/vendor/plotly-THIRD-PARTY-NOTICES.txt",
                     "/vendor/README.txt",
                 ):
                     self._send_static_path(static_dir.joinpath(route[1:]))

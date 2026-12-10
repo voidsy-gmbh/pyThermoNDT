@@ -88,6 +88,7 @@ Pre-commit configuration is defined in `.pre-commit-config.yaml` and includes:
 - Large file detection
 - Security checks (detect private keys, zizmor for GitHub Actions workflow security)
 - Ruff for code linting and formatting
+- ty for fast type checking
 
 After you have set up the environment and installed the pre-commit hooks, you can start developing.
 

@@ -64,29 +64,29 @@ class PyThermoNDTDataset(Dataset, ABC):
         """Restore object from pickled state."""
         vars(self).update(state)
 
-    def __getitem__(self, idx: int) -> DataContainer:
+    def __getitem__(self, index: int) -> DataContainer:
         """Get an item while also applying the proper transform chain.
 
         Args:
-            idx (int): Index of the data to retrieve
+            index (int): Index of the data to retrieve
 
         Returns:
             DataContainer: Transformed data container
         """
         # Validate index
-        if idx < 0 or idx >= len(self):
-            msg = f"Index {idx} out of range."
+        if index < 0 or index >= len(self):
+            msg = f"Index {index} out of range."
             raise IndexError(msg + (f" Must be within [0, {len(self) - 1}]" if len(self) > 0 else " Empty dataset"))
 
         if self.cache_built:
-            if self.__cache[idx] is None:
+            if self.__cache[index] is None:
                 # Load the item if it was not cached
-                self.__cache[idx] = self._load_cache_item(idx)
-            data = copy.deepcopy(self.__cache[idx])
+                self.__cache[index] = self._load_cache_item(index)
+            data = copy.deepcopy(self.__cache[index])
             return self.__runtime_transforms(data) if self.__runtime_transforms else data
 
         # Get the data
-        data = self.load_raw_data(idx) if self.parent is None else self.parent[self._map_index(idx)]
+        data = self.load_raw_data(index) if self.parent is None else self.parent[self._map_index(index)]
 
         # Apply additional transform if specified
         if self.transform:

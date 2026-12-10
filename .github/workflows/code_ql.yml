@@ -70,11 +70,15 @@ jobs:
         run: |
           licensecheck --requirements-paths ./pyproject.toml -0
 
-      # Step 8: Run mypy
+      # Step 8: Run ty
+      - name: Run ty
+        run: ty check
+
+      # Step 9: Run mypy
       - name: Run mypy
         run: mypy --config-file pyproject.toml
 
-      # Step 9: Set Output Based on Code Quality Checks Success
+      # Step 10: Set Output Based on Code Quality Checks Success
       - id: set_output
         if: success()
         run: echo "success=true" >> $GITHUB_OUTPUT

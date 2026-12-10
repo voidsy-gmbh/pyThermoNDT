@@ -1,4 +1,4 @@
-from typing import Protocol, runtime_checkable
+from typing import ClassVar, Protocol, runtime_checkable
 
 from ...data import DataContainer
 from ..utils import IOPathWrapper
@@ -12,7 +12,7 @@ class BaseParser(Protocol):
     DataContainer object. Integrity checks and error handling should be implemented by the subclasses.
     """
 
-    supported_extensions: tuple[str, ...] = ("",)
+    supported_extensions: ClassVar[tuple[str, ...]] = ("",)
 
     def __init__(self) -> None:
         raise TypeError("This class is static and should not be instantiated.")

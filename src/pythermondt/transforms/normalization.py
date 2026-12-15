@@ -1,3 +1,4 @@
+import math
 import warnings
 
 from ..data import DataContainer
@@ -22,8 +23,8 @@ class MinMaxNormalize(ThermoTransform):
             eps (float): Small value added to the denominator to avoid division by zero. Default is 1e-12.
         """
         super().__init__()
-        if eps <= 0:
-            raise ValueError(f"eps must be positive, got {eps}")
+        if not math.isfinite(eps) or eps <= 0:
+            raise ValueError(f"eps must be positive and finite, got {eps}")
 
         if eps > 1e-3:
             warnings.warn(
@@ -62,8 +63,8 @@ class MaxNormalize(ThermoTransform):
             eps (float): Small value added to the denominator to avoid division by zero. Default is 1e-12.
         """
         super().__init__()
-        if eps <= 0:
-            raise ValueError(f"eps must be positive, got {eps}")
+        if not math.isfinite(eps) or eps <= 0:
+            raise ValueError(f"eps must be positive and finite, got {eps}")
 
         if eps > 1e-3:
             warnings.warn(
@@ -100,8 +101,8 @@ class ZScoreNormalize(ThermoTransform):
             eps (float): Small value added to the denominator to avoid division by zero. Default is 1e-12.
         """
         super().__init__()
-        if eps <= 0:
-            raise ValueError(f"eps must be positive, got {eps}")
+        if not math.isfinite(eps) or eps <= 0:
+            raise ValueError(f"eps must be positive and finite, got {eps}")
 
         if eps > 1e-3:
             warnings.warn(

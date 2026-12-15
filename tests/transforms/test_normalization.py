@@ -15,9 +15,9 @@ def test_normalization_is_deterministic(transform_cls):
 
 
 @pytest.mark.parametrize("transform_cls", [MinMaxNormalize, MaxNormalize, ZScoreNormalize])
-@pytest.mark.parametrize("bad_eps", [0.0, -1e-12, -1.0])
-def test_normalization_rejects_non_positive_eps(transform_cls, bad_eps):
-    """Verify non-positive eps values raise a ValueError."""
+@pytest.mark.parametrize("bad_eps", [0.0, -1e-12, -1.0, float("nan"), float("inf"), float("-inf")])
+def test_normalization_rejects_invalid_eps(transform_cls, bad_eps):
+    """Verify non-positive and non-finite eps values raise a ValueError."""
     with pytest.raises(ValueError, match="eps must be positive"):
         transform_cls(eps=bad_eps)
 

@@ -1,3 +1,4 @@
+import math
 import warnings
 
 from ..data import DataContainer
@@ -22,12 +23,16 @@ class MinMaxNormalize(ThermoTransform):
             eps (float): Small value added to the denominator to avoid division by zero. Default is 1e-12.
         """
         super().__init__()
+        if not math.isfinite(eps) or eps <= 0:
+            raise ValueError(f"eps must be positive and finite, got {eps}")
+
         if eps > 1e-3:
             warnings.warn(
                 f"eps={eps} is larger than 1e-3. This may significantly affect "
                 "normalization results beyond numerical stability.",
                 stacklevel=2,
             )
+
         self.eps = eps
 
     def forward(self, container: DataContainer) -> DataContainer:
@@ -58,6 +63,9 @@ class MaxNormalize(ThermoTransform):
             eps (float): Small value added to the denominator to avoid division by zero. Default is 1e-12.
         """
         super().__init__()
+        if not math.isfinite(eps) or eps <= 0:
+            raise ValueError(f"eps must be positive and finite, got {eps}")
+
         if eps > 1e-3:
             warnings.warn(
                 f"eps={eps} is larger than 1e-3. This may significantly affect "
@@ -93,6 +101,9 @@ class ZScoreNormalize(ThermoTransform):
             eps (float): Small value added to the denominator to avoid division by zero. Default is 1e-12.
         """
         super().__init__()
+        if not math.isfinite(eps) or eps <= 0:
+            raise ValueError(f"eps must be positive and finite, got {eps}")
+
         if eps > 1e-3:
             warnings.warn(
                 f"eps={eps} is larger than 1e-3. This may significantly affect "

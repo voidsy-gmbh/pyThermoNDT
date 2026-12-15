@@ -27,9 +27,19 @@ class PulsePhaseThermography(ThermoTransform):
         Args:
             freq_indices: Specific frequency bin indices to keep after FFT. If None, all frequencies are retained.
                 Index 0 = DC component, 1 = first harmonic, etc.
+
+        Raises:
+            ValueError: If freq_indices is an empty sequence.
         """
         super().__init__()
-        self.freq_indices = list(freq_indices) if freq_indices else None
+        self.freq_indices: list[int] | None
+        if freq_indices is not None:
+            indices = list(freq_indices)
+            if len(indices) == 0:
+                raise ValueError("freq_indices cannot be empty; pass None to retain all frequencies")
+            self.freq_indices = indices
+        else:
+            self.freq_indices = None
 
     def forward(self, container: DataContainer) -> DataContainer:
         # Extract data
@@ -42,16 +52,19 @@ class PulsePhaseThermography(ThermoTransform):
         if domain_values.numel() < 2:
             raise ValueError("PulsePhaseThermography requires at least two time points to compute frequency spacing")
 
-        # Compute FFT along time axis (dim=-1)
-        # Use rfft to only get positive frequencies below the Nyquist limit
-        fft_result = torch.fft.rfft(tdata, dim=-1)
-
         # Calculate frequency bins
         dt = domain_values[1] - domain_values[0]
+        if dt <= 0:
+            raise ValueError("Domain values must be strictly increasing for FFT")
+
         # Validate uniform sampling (required for FFT frequency calculation)
         diffs = torch.diff(domain_values)
         if not torch.allclose(diffs, dt, rtol=1e-5):
             raise ValueError("Domain values must be uniformly spaced for FFT")
+
+        # Compute FFT along time axis (dim=-1)
+        # Use rfft to only get positive frequencies below the Nyquist limit
+        fft_result = torch.fft.rfft(tdata, dim=-1)
         freqs = torch.fft.rfftfreq(len(domain_values), d=dt.item())
 
         # Select specific frequencies if requested

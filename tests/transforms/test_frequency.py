@@ -16,7 +16,7 @@ DOMAIN_VALUES = "/MetaData/DomainValues"
 
 def test_ppt_rejects_empty_freq_indices():
     """Verify passing an empty sequence to freq_indices raises a ValueError."""
-    with pytest.raises(ValueError, match="freq_indices cannot be empty"):
+    with pytest.raises(ValueError, match="freq_indices must be None or a non-empty sequence"):
         PulsePhaseThermography(freq_indices=[])
 
 

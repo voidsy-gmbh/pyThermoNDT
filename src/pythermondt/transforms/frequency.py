@@ -32,14 +32,10 @@ class PulsePhaseThermography(ThermoTransform):
             ValueError: If freq_indices is an empty sequence.
         """
         super().__init__()
-        self.freq_indices: list[int] | None
-        if freq_indices is not None:
-            indices = list(freq_indices)
-            if len(indices) == 0:
-                raise ValueError("freq_indices cannot be empty; pass None to retain all frequencies")
-            self.freq_indices = indices
-        else:
-            self.freq_indices = None
+        if freq_indices is not None and len(freq_indices) == 0:
+            raise ValueError("freq_indices must be None or a non-empty sequence")
+
+        self.freq_indices = list(freq_indices) if freq_indices is not None else None
 
     def forward(self, container: DataContainer) -> DataContainer:
         # Extract data

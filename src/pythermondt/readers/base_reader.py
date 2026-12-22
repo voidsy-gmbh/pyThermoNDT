@@ -42,7 +42,7 @@ class ManifestEntry(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")  # Forbid extra fields to ensure manifest integrity
 
 
-class CacheManifest(RootModel[dict[str, ManifestEntry]]):  # pylint: disable=too-few-public-methods
+class CacheManifest(RootModel[dict[str, ManifestEntry]]):
     """Manifest model mapping remote paths to manifest entries."""
 
 

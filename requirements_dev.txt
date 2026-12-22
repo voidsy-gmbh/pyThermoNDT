@@ -9,4 +9,4 @@ ty==1.0.0
 uv==0.13.13
 pylint==4.1.5
 moto==5.2.6
-hypothesis==6.170.27
+hypothesis==6.170.38

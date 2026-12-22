@@ -27,9 +27,15 @@ class PulsePhaseThermography(ThermoTransform):
         Args:
             freq_indices: Specific frequency bin indices to keep after FFT. If None, all frequencies are retained.
                 Index 0 = DC component, 1 = first harmonic, etc.
+
+        Raises:
+            ValueError: If freq_indices is an empty sequence.
         """
         super().__init__()
-        self.freq_indices = list(freq_indices) if freq_indices else None
+        if freq_indices is not None and len(freq_indices) == 0:
+            raise ValueError("freq_indices must be None or a non-empty sequence")
+
+        self.freq_indices = list(freq_indices) if freq_indices is not None else None
 
     def forward(self, container: DataContainer) -> DataContainer:
         # Extract data
@@ -42,16 +48,21 @@ class PulsePhaseThermography(ThermoTransform):
         if domain_values.numel() < 2:
             raise ValueError("PulsePhaseThermography requires at least two time points to compute frequency spacing")
 
+        # Check each time step because the uniformity tolerance can hide small reversals.
+        diffs = torch.diff(domain_values)
+        if not torch.all(torch.isfinite(diffs) & (diffs > 0)):
+            raise ValueError("Domain values must be finite and strictly increasing for FFT")
+
+        # Validate uniform sampling (required for FFT frequency calculation)
+        dt = diffs[0]
+        if not torch.allclose(diffs, dt, rtol=1e-5):
+            raise ValueError("Domain values must be uniformly spaced for FFT")
+
         # Compute FFT along time axis (dim=-1)
         # Use rfft to only get positive frequencies below the Nyquist limit
         fft_result = torch.fft.rfft(tdata, dim=-1)
 
         # Calculate frequency bins
-        dt = domain_values[1] - domain_values[0]
-        # Validate uniform sampling (required for FFT frequency calculation)
-        diffs = torch.diff(domain_values)
-        if not torch.allclose(diffs, dt, rtol=1e-5):
-            raise ValueError("Domain values must be uniformly spaced for FFT")
         freqs = torch.fft.rfftfreq(len(domain_values), d=dt.item())
 
         # Select specific frequencies if requested

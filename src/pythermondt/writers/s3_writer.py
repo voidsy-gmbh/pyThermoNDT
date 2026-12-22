@@ -46,9 +46,7 @@ class S3Writer(BaseWriter):
         compression: CompressionType = "lzf",
         compression_opts: int | None = 4,
     ):
-        # Append file extension if not present
-        if not file_name.endswith(".hdf5"):
-            file_name += ".hdf5"
+        file_name = self._ensure_hdf5_extension(file_name)
 
         # Writer constructs full key with prefix
         full_key = f"{self.__prefix}/{file_name}" if self.__prefix else file_name

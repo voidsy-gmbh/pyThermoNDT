@@ -8,6 +8,7 @@ from ..config import settings
 from ..data import DataContainer
 from ..data.datacontainer.serialization_ops import CompressionType
 from ..io.backends import BaseBackend
+from ..io.parsers import HDF5Parser
 from ..readers.base_reader import BaseReader
 
 
@@ -36,7 +37,8 @@ class BaseWriter(ABC):
 
         Args:
             container (DataContainer): The DataContainer which should be written to the destination folder.
-            file_name (str): The name of the DataContainer.
+            file_name (str): The name of the DataContainer. A .hdf5 extension is appended when the name has no
+                .h5 or .hdf5 extension.
             compression (CompressionType): The compression method to use for the HDF5 file.
                 Default is "lzf" which is a fast compression method. For smaller files, "gzip" can be used at the cost
                 of speed. Use "none" to disable compression for faster read/write operations, resulting in larger files.
@@ -53,6 +55,13 @@ class BaseWriter(ABC):
         recreate their backend when needed or after unpickling.
         """
         raise NotImplementedError("Subclasses must implement this method")
+
+    @staticmethod
+    def _ensure_hdf5_extension(file_name: str) -> str:
+        """Append .hdf5 when the file name has no supported HDF5 extension."""
+        if file_name.endswith(HDF5Parser.supported_extensions):
+            return file_name
+        return f"{file_name}.hdf5"
 
     def process_parallel(
         self,

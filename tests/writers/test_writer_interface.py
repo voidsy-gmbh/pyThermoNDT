@@ -31,17 +31,28 @@ def test_write_round_trip(storage_context: StorageTestContext, test_container: D
     assert not differences, f"Written container does not match original:\n{format_container_diff(differences)}"
 
 
-@pytest.mark.parametrize("filename", ["myfile", "myfile.hdf5"], ids=["no_ext", "with_ext"])
-def test_write_extension(storage_context: StorageTestContext, test_container: DataContainer, filename: str):
-    """Writer appends .hdf5 if missing and does not double-append."""
+@pytest.mark.parametrize(
+    ("filename", "expected_name"),
+    [
+        ("myfile", "myfile.hdf5"),
+        ("myfile.hdf5", "myfile.hdf5"),
+        ("myfile.h5", "myfile.h5"),
+    ],
+    ids=["no_ext", "hdf5_ext", "h5_ext"],
+)
+def test_write_extension(
+    storage_context: StorageTestContext,
+    test_container: DataContainer,
+    filename: str,
+    expected_name: str,
+):
+    """Writer keeps supported HDF5 extensions and appends .hdf5 when missing."""
     writer = storage_context.make_writer()
-    read_path = storage_context.canonical_path(
-        filename if filename.endswith(".hdf5") else f"{filename}.hdf5", destination=True
-    )
+    read_path = storage_context.canonical_path(expected_name, destination=True)
 
     writer.write(test_container, filename)
 
-    # Verify the written file exists at the path with .hdf5.
+    # Verify the written file exists at the expected path.
     assert writer.backend.exists(read_path), f"File not found at {read_path}"
 
 

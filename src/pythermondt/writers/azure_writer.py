@@ -60,13 +60,11 @@ class AzureBlobWriter(BaseWriter):
 
         Args:
             container (DataContainer): The data container to write
-            file_name (str): Name of the file to write (will append .hdf5 if missing)
+            file_name (str): Name of the file to write (appends .hdf5 when no .h5/.hdf5 extension is present)
             compression (CompressionType): Compression algorithm to use. Default: "lzf"
             compression_opts (int | None): Compression level (algorithm-dependent). Default: 4
         """
-        # Append file extension if not present
-        if not file_name.endswith(".hdf5"):
-            file_name += ".hdf5"
+        file_name = self._ensure_hdf5_extension(file_name)
 
         # Writer constructs full blob name with prefix
         full_blob_name = f"{self.__prefix}/{file_name}" if self.__prefix else file_name

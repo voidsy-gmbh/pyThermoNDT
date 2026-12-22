@@ -33,9 +33,7 @@ class LocalWriter(BaseWriter):
         if not self.__exists or not os.path.exists(self.__destination_folder):
             os.makedirs(self.__destination_folder, exist_ok=True)
 
-        # Append file extension if not present
-        if not file_name.endswith(".hdf5"):
-            file_name += ".hdf5"
+        file_name = self._ensure_hdf5_extension(file_name)
 
         # Create the path to the file
         path = os.path.join(self.__destination_folder, file_name)

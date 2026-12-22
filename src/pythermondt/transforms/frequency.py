@@ -48,19 +48,21 @@ class PulsePhaseThermography(ThermoTransform):
         if domain_values.numel() < 2:
             raise ValueError("PulsePhaseThermography requires at least two time points to compute frequency spacing")
 
-        # Calculate frequency bins
-        dt = domain_values[1] - domain_values[0]
-        if dt <= 0:
-            raise ValueError("Domain values must be strictly increasing for FFT")
+        # Check each time step because the uniformity tolerance can hide small reversals.
+        diffs = torch.diff(domain_values)
+        if not torch.all(torch.isfinite(diffs) & (diffs > 0)):
+            raise ValueError("Domain values must be finite and strictly increasing for FFT")
 
         # Validate uniform sampling (required for FFT frequency calculation)
-        diffs = torch.diff(domain_values)
+        dt = diffs[0]
         if not torch.allclose(diffs, dt, rtol=1e-5):
             raise ValueError("Domain values must be uniformly spaced for FFT")
 
         # Compute FFT along time axis (dim=-1)
         # Use rfft to only get positive frequencies below the Nyquist limit
         fft_result = torch.fft.rfft(tdata, dim=-1)
+
+        # Calculate frequency bins
         freqs = torch.fft.rfftfreq(len(domain_values), d=dt.item())
 
         # Select specific frequencies if requested

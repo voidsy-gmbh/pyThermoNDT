@@ -78,8 +78,27 @@ def test_ppt_rejects_fewer_than_two_time_points(thermo_sequence: ThermoSequenceF
 
 @pytest.mark.parametrize("bad_dt", [0.0, -0.01])
 def test_ppt_rejects_non_positive_dt(thermo_sequence: ThermoSequenceFactory, bad_dt: float):
-    """Verify constant or decreasing DomainValues raise a ValueError."""
+    """Uniform timestamps must still increase."""
     container = thermo_sequence(n_frames=8, dt=bad_dt)
+
+    with pytest.raises(ValueError, match="strictly increasing"):
+        PulsePhaseThermography()(container)
+
+
+@pytest.mark.parametrize("timestamp", [np.inf, np.nan])
+def test_ppt_rejects_non_finite_timestamps(thermo_sequence: ThermoSequenceFactory, timestamp: float):
+    """A non-finite timestamp cannot define the frequency spacing."""
+    container = thermo_sequence(n_frames=2)
+    container.update_dataset(DOMAIN_VALUES, torch.tensor([0.0, timestamp], dtype=torch.float64))
+
+    with pytest.raises(ValueError, match="finite"):
+        PulsePhaseThermography()(container)
+
+
+def test_ppt_rejects_time_reversal_within_tolerance(thermo_sequence: ThermoSequenceFactory):
+    """The uniformity check's absolute tolerance must not hide a backwards step."""
+    container = thermo_sequence(n_frames=3)
+    container.update_dataset(DOMAIN_VALUES, torch.tensor([0.0, 1e-9, 0.0], dtype=torch.float64))
 
     with pytest.raises(ValueError, match="strictly increasing"):
         PulsePhaseThermography()(container)

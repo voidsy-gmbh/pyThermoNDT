@@ -75,7 +75,7 @@ dev = [
     "uv==0.13.13",
     "pylint==4.2.0",
     "moto==5.2.7",
-    "hypothesis==6.170.38",
+    "hypothesis==6.177.1",
 ]
 signing = [
     "certifi>=2026.10.19",
